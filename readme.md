@@ -51,7 +51,7 @@ task localdev:down      # Delete the cluster; keep the registry caches
 
 Open ArgoCD at [localhost:8080](http://localhost:8080) with the `admin` account. The
 password is in `argocd-initial-admin-secret`. On macOS, run `task localdev:ui` first.
-Run `task verify LEVEL=2` to execute the 26 chainsaw suites against the cluster.
+Run `task verify LEVEL=2` to execute the 27 chainsaw suites against the cluster.
 
 To check that the toolchain can be installed from committed HEAD in a clean Linux
 container, run `task toolchain:check`.
