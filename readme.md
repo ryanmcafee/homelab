@@ -91,7 +91,7 @@ Setup asks for confirmation at each phase. Without the production environment fl
 
 ## What's running
 
-The lab has 41 addons and 17 applications, with 95 ArgoCD Applications in all.
+The lab has 42 addons and 17 applications, with 97 ArgoCD Applications in all.
 A few examples:
 
 - **Media:** Plex, Sonarr, Radarr, Prowlarr, NZBGet, Tautulli, LazyLibrarian, and FlareSolverr.
