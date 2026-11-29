@@ -1179,7 +1179,7 @@
         },
         "adoption.firstConsumer.due": {
           "kind": "string",
-          "value": "\"2026-10-13T00:00:00.000Z\""
+          "value": "\"2026-10-13\""
         },
         "adoption.firstConsumer.rule": {
           "kind": "string",
@@ -1201,7 +1201,7 @@
         },
         "adoption.unaffected.B1-jetstream-metrics.due": {
           "kind": "string",
-          "value": "\"2026-10-02T00:00:00.000Z\""
+          "value": "\"2026-10-02\""
         },
         "adoption.unaffected.B1-jetstream-metrics.why": {
           "kind": "string",
