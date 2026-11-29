@@ -844,13 +844,14 @@ kube-prometheus-stack:
       enabled: true
       hostname: grafana.homelab.local
 
+    # Grafana 13.3 holds ~230Mi after startup and is OOMKilled at a 256Mi limit.
     resources:
       requests:
         cpu: 50m
-        memory: 128Mi
+        memory: 256Mi
       limits:
         cpu: 200m
-        memory: 256Mi
+        memory: 768Mi
 
     # ClickHouse datasource for the cluster logs (docs/logging.md). Grafana
     # installs the plugin at startup and reads the password of the read-only
