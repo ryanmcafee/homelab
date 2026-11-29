@@ -5,16 +5,16 @@
  * throw.
  */
 
-import yaml from "js-yaml";
+import { dump, load, loadAll } from "js-yaml";
 
 /** Parse a single-document YAML string. An empty document is null. */
 export function parse(content: string): unknown {
-  return yaml.load(content) ?? null;
+  return load(content) ?? null;
 }
 
 /** Parse every document of a YAML stream. Empty documents are null. */
 export function parseAll(content: string): unknown[] {
-  return yaml.loadAll(content).map((doc) => doc ?? null);
+  return loadAll(content).map((doc) => doc ?? null);
 }
 
 /** Serialize a value as block-style YAML (lineWidth -1 disables folding). */
@@ -22,5 +22,5 @@ export function stringify(
   data: unknown,
   options: { lineWidth?: number; indent?: number; sortKeys?: boolean } = {},
 ): string {
-  return yaml.dump(data, options);
+  return dump(data, options);
 }
