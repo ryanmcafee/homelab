@@ -1624,7 +1624,7 @@ spec:
   source:
     repoURL: ghcr.io/berriai/litellm/chart
     chart: litellm
-    targetRevision: "1.111.0"
+    targetRevision: "1.111.1"
     helm:
       releaseName: litellm
       values: |
