@@ -159,8 +159,6 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: ${{ !startsWith(github.head_ref, 'renovate/') }}
 
   policy:
     name: Policy unit tests and negative fixtures
@@ -226,8 +224,6 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: ${{ !startsWith(github.head_ref, 'renovate/') }}
 
   # promtool evaluates the alerting rules the addons chart renders against
   # synthetic series (tests/alerts). A rule whose threshold encodes a
@@ -253,8 +249,6 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: ${{ !startsWith(github.head_ref, 'renovate/') }}
 
   # Network-dependent, but kept per PR: any PR can edit versions.yaml without re-vendoring.
   schemas:
@@ -290,8 +284,6 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: ${{ !startsWith(github.head_ref, 'renovate/') }}
 
   snapshot:
     name: Golden snapshots
@@ -376,8 +368,6 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: ${{ !startsWith(github.head_ref, 'renovate/') }}
 
   cmp-parity:
     name: CMP image parity
@@ -420,8 +410,6 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: ${{ !startsWith(github.head_ref, 'renovate/') }}
 
   # Scaffolder self-test (issue #261 item 21): `homelab scaffold app` for every
   # pattern (operator, helm, deps-main-config, and all of them together) in a
@@ -459,5 +447,3 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: ${{ !startsWith(github.head_ref, 'renovate/') }}
