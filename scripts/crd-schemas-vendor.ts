@@ -172,8 +172,9 @@ interface ChartSource {
 
 interface GithubSource {
   repo: string; // e.g. "cilium/cilium"
-  ref: string; // e.g. "v{version}" or "argo-workflows-{version}"
+  ref: string; // e.g. "v{version}", "argo-workflows-{version}" or "{appVersion}"
   paths: string[]; // directories containing one CRD manifest per file
+  appVersionChart?: ChartSource; // chart whose appVersion fills "{appVersion}"
 }
 
 interface Source {
@@ -331,6 +332,68 @@ function crdGroup(doc: CRD): string | undefined {
 // ============================================================================
 // Fetch: Helm chart sources
 // ============================================================================
+// OCI registries take the chart as a single reference and reject --repo.
+function helmChartRef(chart: ChartSource): string[] {
+  return chart.repo.startsWith("oci://")
+    ? [`${chart.repo.replace(/\/+$/, "")}/${chart.name}`]
+    : ["--repo", chart.repo, chart.name];
+}
+
+export function parseAppVersion(chartYaml: string, label: string): string {
+  const appVersion = (parseYaml(chartYaml) as { appVersion?: unknown })
+    ?.appVersion;
+  if (typeof appVersion !== "string" || appVersion.length === 0) {
+    throw new Error(`${label} declares no appVersion in its Chart.yaml`);
+  }
+  return appVersion;
+}
+
+async function fetchAppVersion(
+  source: Source,
+  chart: ChartSource,
+  version: string,
+): Promise<string> {
+  const label = `${chart.repo} ${chart.name}@${version}`;
+  const showCmd = [
+    "helm",
+    "show",
+    "chart",
+    ...helmChartRef(chart),
+    "--version",
+    version,
+  ];
+  log.info(`[${source.name}] ${showCmd.join(" ")}`);
+  try {
+    const stdout = await withRetry(
+      async () => {
+        const show = await run(showCmd);
+        if (show.code !== 0) throw new Error(show.stderr.trim());
+        return show.stdout;
+      },
+      fetchRetry(`[${source.name}] helm show chart`),
+    );
+    return parseAppVersion(stdout, label);
+  } catch (err) {
+    throw new SourceFetchError(
+      `resolving {appVersion} failed for source "${source.name}" (${label}):\n${errorMessage(err)}`,
+    );
+  }
+}
+
+export function resolveGithubRef(
+  template: string,
+  values: { version: string; appVersion?: string },
+): string {
+  if (template.includes("{appVersion}") && values.appVersion === undefined) {
+    throw new Error(
+      `github ref "${template}" uses {appVersion} but the source sets no github.appVersionChart`,
+    );
+  }
+  return template
+    .replaceAll("{version}", values.version)
+    .replaceAll("{appVersion}", values.appVersion ?? "");
+}
+
 async function fetchChartCRDs(
   source: Source,
   version: string,
@@ -339,15 +402,10 @@ async function fetchChartCRDs(
   const chart = source.chart!;
   const tmpDir = await mkdtemp(join(tmpdir(), "crd-vendor-chart-"));
   try {
-    // OCI registries (oci://ghcr.io/org/charts) take the chart as a single
-    // reference and reject --repo; classic https indexes need --repo <url> <name>.
-    const chartRef: string[] = chart.repo.startsWith("oci://")
-      ? [`${chart.repo.replace(/\/+$/, "")}/${chart.name}`]
-      : ["--repo", chart.repo, chart.name];
     const pullCmd = [
       "helm",
       "pull",
-      ...chartRef,
+      ...helmChartRef(chart),
       "--version",
       version,
       "--untar",
@@ -523,7 +581,10 @@ async function fetchGithubCRDs(
   version: string,
 ): Promise<CRD[]> {
   const gh = source.github!;
-  const ref = gh.ref.replace("{version}", version);
+  const appVersion = gh.appVersionChart
+    ? await fetchAppVersion(source, gh.appVersionChart, version)
+    : undefined;
+  const ref = resolveGithubRef(gh.ref, { version, appVersion });
   const pool = new Map<string, CRD>();
 
   for (const path of gh.paths) {
