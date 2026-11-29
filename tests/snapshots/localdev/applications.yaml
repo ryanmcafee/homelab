@@ -1633,7 +1633,7 @@ spec:
         # address litellm-gateway / litellm-backend / litellm-ui.
         fullnameOverride: litellm
         image:
-          tag: "v1.111.0"
+          tag: "1.111.1"
         masterKey:
           secretName: litellm-master-key-secret
           secretKey: master-key
