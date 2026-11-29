@@ -145,7 +145,7 @@ images:
   # The one image every LiteLLM container runs (gateway, backend, ui, migrations): it has to
   # move with charts.litellm above, whose appVersion is exactly this value.
   # renovate: datasource=docker depName=ghcr.io/berriai/litellm
-  litellm: "v1.111.0"
+  litellm: "1.111.1"
   # Grafana plugin, installed by the kube-prometheus-stack Grafana at startup.
   # renovate: datasource=github-releases depName=grafana/clickhouse-datasource
   grafana-clickhouse-datasource: "v4.24.0"
