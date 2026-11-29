@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { dump, load } from "js-yaml";
+import { parse, stringify } from "./lib/yaml.ts";
 import { checkBoundary } from "./toolchain-policy";
 
 const workflow = readFileSync(
@@ -135,7 +135,7 @@ for (const [name, mutate] of [
   });
 }
 test("parsed YAML allows formatting changes", () => {
-  expect(checkBoundary(dump(load(workflow)), dockerfile)).toEqual([]);
+  expect(checkBoundary(stringify(parse(workflow)), dockerfile)).toEqual([]);
 });
 test("malformed YAML fails loudly", () => {
   expect(checkBoundary("jobs: [", dockerfile)).toEqual([

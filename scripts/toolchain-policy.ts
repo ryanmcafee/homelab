@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { readFileSync } from "node:fs";
-import { load } from "js-yaml";
+import { parse } from "./lib/yaml.ts";
 
 type ObjectMap = Record<string, unknown>;
 const command =
@@ -25,7 +25,7 @@ export function checkBoundary(workflow: string, dockerfile: string): string[] {
   }
   let parsed: unknown;
   try {
-    parsed = load(workflow);
+    parsed = parse(workflow);
   } catch {
     return ["workflow: invalid YAML; fix parsing before boundary review"];
   }
