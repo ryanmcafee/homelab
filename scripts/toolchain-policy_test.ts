@@ -111,6 +111,10 @@ for (const [name, mutate] of mutations) {
 for (const [name, mutate] of [
   ["mutable base", (s: string) => s.replace(/@sha256:[a-f0-9]{64}/, "")],
   [
+    "interim release base",
+    (s: string) => s.replace(/ubuntu:\d+\.\d+/, "ubuntu:25.04"),
+  ],
+  [
     "checksum ignored",
     (s: string) => s.replace("sha256sum -c - &&", "sha256sum -c -;"),
   ],
@@ -134,6 +138,14 @@ for (const [name, mutate] of [
     );
   });
 }
+test("a newer Ubuntu LTS base satisfies the boundary", () => {
+  expect(
+    checkBoundary(
+      workflow,
+      dockerfile.replace(/ubuntu:\d+\.\d+/, "ubuntu:26.04"),
+    ),
+  ).toEqual([]);
+});
 test("parsed YAML allows formatting changes", () => {
   expect(checkBoundary(dump(load(workflow)), dockerfile)).toEqual([]);
 });
