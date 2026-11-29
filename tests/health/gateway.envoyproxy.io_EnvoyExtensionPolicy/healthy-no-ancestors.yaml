@@ -1,0 +1,21 @@
+# expect: Healthy
+# message: (non-blocking)
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyExtensionPolicy
+metadata:
+  name: grafana-alert-source
+  namespace: monitoring
+  generation: 2
+spec:
+  targetSelectors:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      matchLabels:
+        app.kubernetes.io/name: grafana
+  lua:
+    - type: Inline
+      inline: |
+        function envoy_on_request(request_handle)
+        end
+status:
+  ancestors: []
