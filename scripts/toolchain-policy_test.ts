@@ -12,6 +12,10 @@ const dockerfile = readFileSync(
   "utf8",
 );
 
+function withUbuntu(text: string, release: string): string {
+  return text.replace(/ubuntu:\d+\.\d+/, `ubuntu:${release}`);
+}
+
 test("committed workflow and Dockerfile satisfy the boundary", () => {
   expect(checkBoundary(workflow, dockerfile)).toEqual([]);
 });
@@ -110,6 +114,14 @@ for (const [name, mutate] of mutations) {
 }
 for (const [name, mutate] of [
   ["mutable base", (s: string) => s.replace(/@sha256:[a-f0-9]{64}/, "")],
+  ["interim release base", (s: string) => withUbuntu(s, "25.10")],
+  ["odd-year April base", (s: string) => withUbuntu(s, "25.04")],
+  ["non-Ubuntu base", (s: string) => s.replace(/ubuntu:[\d.]+/, "debian:13")],
+  [
+    "second base",
+    (s: string) =>
+      `${s}\nFROM ubuntu:24.04@sha256:${"a".repeat(64)}\nRUN true\n`,
+  ],
   [
     "checksum ignored",
     (s: string) => s.replace("sha256sum -c - &&", "sha256sum -c -;"),
@@ -131,6 +143,13 @@ for (const [name, mutate] of [
   test(`reject Dockerfile ${name}`, () => {
     expect(checkBoundary(workflow, mutate(dockerfile)).length).toBeGreaterThan(
       0,
+    );
+  });
+}
+for (const release of ["24.04", "26.04", "28.04"]) {
+  test(`accept Ubuntu ${release} LTS base`, () => {
+    expect(checkBoundary(workflow, withUbuntu(dockerfile, release))).toEqual(
+      [],
     );
   });
 }

@@ -80,10 +80,13 @@ export function checkBoundary(workflow: string, dockerfile: string): string[] {
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith("#"));
   const bases = instructions.filter((line) => /^FROM\s/i.test(line));
+  const ubuntuBase = /^FROM ubuntu:(\d{2})\.04@sha256:[a-f0-9]{64}$/.exec(
+    bases[0] ?? "",
+  );
   require(bases.length === 1 &&
-    /^FROM ubuntu:24\.04@sha256:[a-f0-9]{64}$/.test(
-      bases[0] ?? "",
-    ), "Dockerfile: pin the single Ubuntu 24.04 base by verified SHA-256 digest");
+    ubuntuBase !== null &&
+    Number(ubuntuBase[1]) % 2 ===
+      0, "Dockerfile: pin the single Ubuntu LTS (even-year .04) base by verified SHA-256 digest");
   require(!instructions.some((line) =>
     /^(ARG|ADD)\s|--mount[=\s]|--network[=\s]|--security[=\s]/i.test(line),
   ), "Dockerfile: no build arguments, remote ADD, mounts or network/security entitlements");
