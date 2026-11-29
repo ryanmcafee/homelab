@@ -24,18 +24,18 @@ sources:
 
   - name: argo-workflows
     versionKey: argo-workflows
-    # The argo-workflows chart does NOT bundle full-schema CRDs by default
-    # (values.crds.full=true, the chart default) — it ships "minimal" CRDs with
-    # x-kubernetes-preserve-unknown-fields and downloads the real, fully-schema'd
-    # CRDs at install time via a pre-install Job from this exact GitHub path, tagged
-    # `argo-workflows-<chart version>` in the argoproj/argo-helm repo. Vendoring from
-    # the chart itself (as originally drafted) would only produce the weak/minimal
-    # schemas, so this source fetches what the cluster actually installs.
+    # The chart ships only "minimal" CRDs (x-kubernetes-preserve-unknown-fields); with
+    # crds.full=true (the default) a pre-install Job applies the full CRDs bundled in
+    # the argo-workflows-crdinstaller image of the chart's appVersion, which are the
+    # manifests/base/crds/full files of argoproj/argo-workflows at that tag.
     github:
-      repo: argoproj/argo-helm
-      ref: "argo-workflows-{version}"
+      repo: argoproj/argo-workflows
+      ref: "{appVersion}"
+      appVersionChart:
+        repo: https://argoproj.github.io/argo-helm
+        name: argo-workflows
       paths:
-        - charts/argo-workflows/files/crds/full
+        - manifests/base/crds/full
     kinds: [CronWorkflow, WorkflowTemplate]
 
   - name: argo-rollouts

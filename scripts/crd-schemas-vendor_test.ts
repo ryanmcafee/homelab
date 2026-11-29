@@ -13,6 +13,8 @@ import {
   githubApiHeaders,
   EXIT_FETCH_FAILED,
   exitCodeForErrors,
+  parseAppVersion,
+  resolveGithubRef,
   SourceFetchError,
   withRetry,
 } from "./crd-schemas-vendor.ts";
@@ -208,4 +210,54 @@ test("exitCodeForErrors: a fetch failure is not reported as drift or a generic f
     ]),
     EXIT_FETCH_FAILED,
   );
+});
+
+test("resolveGithubRef fills {version} from the pinned chart version", () => {
+  assertEquals(
+    resolveGithubRef("argo-workflows-{version}", { version: "2.0.19" }),
+    "argo-workflows-2.0.19",
+  );
+});
+
+test("resolveGithubRef fills {appVersion} from the chart's appVersion", () => {
+  assertEquals(
+    resolveGithubRef("{appVersion}", {
+      version: "2.0.19",
+      appVersion: "v4.1.7",
+    }),
+    "v4.1.7",
+  );
+});
+
+test("resolveGithubRef rejects {appVersion} without an appVersionChart", () => {
+  let message = "";
+  try {
+    resolveGithubRef("{appVersion}", { version: "2.0.19" });
+  } catch (err) {
+    message = err instanceof Error ? err.message : String(err);
+  }
+  assertStringIncludes(message, "appVersionChart");
+});
+
+test("parseAppVersion reads appVersion from helm show chart output", () => {
+  assertEquals(
+    parseAppVersion(
+      "apiVersion: v2\nappVersion: v4.1.7\nversion: 2.0.19\n",
+      "chart",
+    ),
+    "v4.1.7",
+  );
+});
+
+test("parseAppVersion names the chart when appVersion is missing", () => {
+  let message = "";
+  try {
+    parseAppVersion(
+      "apiVersion: v2\nversion: 2.0.19\n",
+      "argo-workflows@2.0.19",
+    );
+  } catch (err) {
+    message = err instanceof Error ? err.message : String(err);
+  }
+  assertStringIncludes(message, "argo-workflows@2.0.19 declares no appVersion");
 });

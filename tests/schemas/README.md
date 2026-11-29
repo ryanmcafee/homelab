@@ -49,16 +49,16 @@ Two source types are supported:
   `templates/crds/*.yaml`).
 - **`github`**: fetches raw CRD YAML files directly from an upstream GitHub repo at a
   ref derived from the pinned chart version (`ref: "v{version}"`, `"argo-workflows-{version}"`,
-  etc.), for projects whose Helm chart doesn't ship (or doesn't ship the real, non-minified)
+  etc.) or, with `appVersionChart: {repo, name}`, from that chart's `appVersion`
+  (`ref: "{appVersion}"`), for projects whose Helm chart doesn't ship (or doesn't ship the real, non-minified)
   CRD schemas at all:
   - **cilium**: the `cilium/cilium` Helm chart ships no CRDs whatsoever; the CRDs live in
     the main repo, split across a `v2` and a `v2alpha1` directory.
-  - **argo-workflows**: the chart's default values (`crds.full: true`) mean it does
-    **not** bundle full-schema CRDs — it downloads them at install time via a
-    pre-install Job from `argoproj/argo-helm` at tag `argo-workflows-<chart version>`.
-    Vendoring from the packaged chart directly would only yield the "minimal"
-    `x-kubernetes-preserve-unknown-fields` CRDs, so this source fetches the same full
-    schemas the cluster actually installs.
+  - **argo-workflows**: the chart bundles only "minimal"
+    `x-kubernetes-preserve-unknown-fields` CRDs. With `crds.full: true` (the default) a
+    pre-install Job applies the full CRDs baked into the `argo-workflows-crdinstaller`
+    image of the chart's `appVersion`, so this source fetches
+    `manifests/base/crds/full` from `argoproj/argo-workflows` at that tag.
 
 ### Schema conversion rules
 
@@ -107,7 +107,7 @@ instruction (which files are `added`, `changed`, or `removed`) until someone run
    under `charts:` in `configuration/versions.yaml`), either `chart: {repo, name}` (`repo` is
    an https index URL or an `oci://` registry path — e.g. paperclip-operator is OCI-only:
    `repo: oci://ghcr.io/paperclipinc/charts`, `name: paperclip-operator`) or
-   `github: {repo, ref, paths}`, an optional `helmArgs` list (`--set`/`--values` flags
+   `github: {repo, ref, paths, appVersionChart?}`, an optional `helmArgs` list (`--set`/`--values` flags
    needed to get the CRD templates to render, e.g. `crds.enabled=true`), and the list of
    `kinds` to vendor.
 2. Run `task schemas:vendor` (or the `bun` invocation above with `--only <name>`
