@@ -1134,7 +1134,7 @@ litellm:
       repo: ghcr.io/berriai/litellm/chart
       version: "1.111.0"
     # Every container runs ghcr.io/berriai/litellm at this tag (versions.yaml images.litellm).
-    imageTag: "v1.111.0"
+    imageTag: "1.111.1"
     serviceMonitor:
       enabled: true
 
