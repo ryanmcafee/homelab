@@ -2,8 +2,7 @@
 /**
  * Unit tests for ci-fail-fast.ts, and the gate itself: the last tests read the
  * real .github/workflows, so a new pull_request job without the fail-fast
- * step, or a ci-autofix.yml list edit without the matching keep-own-run,
- * fails CI.
+ * step, or a ci-autofix.yml entry naming no workflow, fails CI.
  *
  *   bun test scripts/ci-fail-fast_test.ts
  */
@@ -15,13 +14,11 @@ import {
   ACTION_PATH,
   AUTOFIX_WORKFLOW,
   actionProtectedWorkflow,
-  expectedKeepOwnRun,
   FAIL_FAST_IF,
   FAIL_FAST_USES,
   failFastFindings,
   PROTECTED_WORKFLOW,
   parseAutofixWorkflows,
-  RENOVATE_AWARE_KEEP,
   readWorkflows,
   readYaml,
   WORKFLOWS_DIR,
@@ -31,15 +28,13 @@ import {
 
 const CHECKOUT = { uses: "actions/checkout@abc # v7" };
 
-function failFastStep(keepOwnRun?: string | boolean) {
+function failFastStep(extra: Record<string, unknown> = {}) {
   return {
     name: "Cancel the other CI runs for this PR head",
     if: FAIL_FAST_IF,
     "continue-on-error": true,
     uses: FAIL_FAST_USES,
-    ...(keepOwnRun === undefined
-      ? {}
-      : { with: { "keep-own-run": keepOwnRun } }),
+    ...extra,
   };
 }
 
@@ -127,29 +122,14 @@ test("the token must carry actions: write", () => {
   assertStringIncludes(findings[0], "actions: write");
 });
 
-test("keep-own-run follows the ci-autofix workflow list", () => {
-  assertEquals(expectedKeepOwnRun("Lint", ["Lint"]), RENOVATE_AWARE_KEEP);
-  assertEquals(expectedKeepOwnRun("Lint", []), undefined);
-  assertEquals(expectedKeepOwnRun(PROTECTED_WORKFLOW, []), "true");
-  assertEquals(
-    expectedKeepOwnRun(PROTECTED_WORKFLOW, [PROTECTED_WORKFLOW]),
-    "true",
+test("the fail-fast step takes no inputs", () => {
+  const step = failFastStep({ with: { "keep-own-run": "true" } });
+  const findings = failFastFindings(
+    [workflow("Lint", { lint: lintJob(step) })],
+    [],
   );
-
-  const listed = workflow("Lint", { lint: lintJob(failFastStep()) });
-  const findings = failFastFindings([listed], ["Lint"]);
   assertEquals(findings.length, 1);
-  assertStringIncludes(findings[0], "keep-own-run is unset");
-
-  const unlisted = workflow("Build", {
-    build: lintJob(failFastStep(RENOVATE_AWARE_KEEP)),
-  });
-  assertEquals(failFastFindings([unlisted], []).length, 1);
-
-  const upgrade = workflow(PROTECTED_WORKFLOW, {
-    upgrade: lintJob(failFastStep(true)),
-  });
-  assertEquals(failFastFindings([upgrade], [PROTECTED_WORKFLOW]), []);
+  assertStringIncludes(findings[0], "takes no inputs");
 });
 
 test("an autofix entry naming no workflow is reported", () => {

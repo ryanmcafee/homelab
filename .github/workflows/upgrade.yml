@@ -395,8 +395,6 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: true
 
   renovate-regime:
     name: Deployed Renovate still matches the committer regime
@@ -441,8 +439,6 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: true
 
   regenerate:
     name: Regenerate snapshots, schemas and localdev values (Renovate)
@@ -588,5 +584,3 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: true

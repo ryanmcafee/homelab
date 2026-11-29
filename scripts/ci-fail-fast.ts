@@ -3,11 +3,10 @@
  *
  * Checks that every job of a pull_request-triggered workflow ends with the
  * fail-fast step (.github/actions/cancel-pr-ci-on-failure), which cancels the
- * PR head's other in-flight runs once the job fails, and that its
- * keep-own-run input agrees with ci-autofix.yml: a workflow CI autofix
- * listens to must keep its own run alive (a cancelled run concludes
- * `cancelled`, which autofix ignores) except on renovate/* branches, which
- * autofix skips anyway. ci-fail-fast_test.ts runs the check on the real tree.
+ * PR head's other in-flight runs once the job fails. The step never cancels
+ * its own run, so the failing job concludes `failure` instead of `cancelled`
+ * and ci-autofix.yml sees it. ci-fail-fast_test.ts runs the check on the real
+ * tree.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -19,8 +18,7 @@ export const AUTOFIX_WORKFLOW = "ci-autofix.yml";
 export const ACTION_PATH = ".github/actions/cancel-pr-ci-on-failure/action.yml";
 export const FAIL_FAST_USES = "./.github/actions/cancel-pr-ci-on-failure";
 export const FAIL_FAST_IF = "failure() && github.event_name == 'pull_request'";
-export const RENOVATE_AWARE_KEEP = `\${{ !startsWith(github.head_ref, 'renovate/') }}`;
-/** The workflow the action never cancels and that always keeps its own run. */
+/** The workflow the action never cancels. */
 export const PROTECTED_WORKFLOW = "Upgrade verification";
 
 export interface Workflow {
@@ -80,15 +78,6 @@ export function isExempt(job: Dict): boolean {
   );
 }
 
-/** The keep-own-run input the step must pass, or undefined for the default. */
-export function expectedKeepOwnRun(
-  name: string,
-  autofixWorkflows: readonly string[],
-): string | undefined {
-  if (name === PROTECTED_WORKFLOW) return "true";
-  return autofixWorkflows.includes(name) ? RENOVATE_AWARE_KEEP : undefined;
-}
-
 export function parseAutofixWorkflows(autofix: Dict): string[] {
   const workflows = dictOf(dictOf(autofix.on).workflow_run).workflows;
   if (!Array.isArray(workflows) || workflows.length === 0) {
@@ -102,7 +91,6 @@ export function parseAutofixWorkflows(autofix: Dict): string[] {
 function jobFindings(
   where: string,
   job: Dict,
-  keepOwnRun: string | undefined,
   topPermissions: unknown,
 ): string[] {
   const findings: string[] = [];
@@ -116,12 +104,8 @@ function jobFindings(
   if (last["continue-on-error"] !== true) {
     findings.push(`${where}: the fail-fast step needs continue-on-error: true`);
   }
-  const keep = dictOf(last.with)["keep-own-run"];
-  const actual = keep === undefined ? undefined : String(keep);
-  if (actual !== keepOwnRun) {
-    findings.push(
-      `${where}: keep-own-run is ${actual ?? "unset"}, expected ${keepOwnRun ?? "unset"} (see ${AUTOFIX_WORKFLOW} on.workflow_run.workflows)`,
-    );
+  if (last.with !== undefined) {
+    findings.push(`${where}: the fail-fast step takes no inputs`);
   }
   const permissions = dictOf(job.permissions ?? topPermissions);
   if (permissions.actions !== "write") {
@@ -146,10 +130,6 @@ export function failFastFindings(
     );
   for (const workflow of workflows) {
     if (!isPullRequestTriggered(workflow.doc)) continue;
-    const keepOwnRun = expectedKeepOwnRun(
-      workflowName(workflow),
-      autofixWorkflows,
-    );
     for (const [id, job] of Object.entries(dictOf(workflow.doc.jobs))) {
       if (!isDict(job) || isExempt(job)) continue;
       if (EXEMPT_JOBS[workflow.file]?.includes(id)) continue;
@@ -157,7 +137,6 @@ export function failFastFindings(
         ...jobFindings(
           `${workflow.file} job ${id}`,
           job,
-          keepOwnRun,
           workflow.doc.permissions,
         ),
       );

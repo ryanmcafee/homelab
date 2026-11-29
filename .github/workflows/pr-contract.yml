@@ -103,5 +103,3 @@ jobs:
         if: failure() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/cancel-pr-ci-on-failure
-        with:
-          keep-own-run: ${{ !startsWith(github.head_ref, 'renovate/') }}
