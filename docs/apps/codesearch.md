@@ -13,8 +13,8 @@ the codesearch repository (chart `codesearch` from `https://ryanmcafee.github.io
 `ghcr.io/ryanmcafee/codesearch`). This repository only consumes them and adds what is
 homelab-specific: configuration, the 1Password items, and backup and restore on Argo Workflows.
 
-**Depends on the upstream release:** `configuration/versions.yaml` `charts.codesearch` pins `1.7.0`,
-the first release that ships the chart. Until it is published the `codesearch` Application cannot
+**Depends on the upstream release:** `configuration/versions.yaml` `charts.codesearch` pins `1.7.2`;
+the chart first shipped in `1.7.0`. Until it is published the `codesearch` Application cannot
 sync, codesearch stays off in Kind and the e2e test and restore drill wait (bd homelab-3m8.5).
 
 Operations (backup, restore, adding repositories, onboarding a client):
