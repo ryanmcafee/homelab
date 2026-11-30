@@ -26,9 +26,10 @@ For each corrupt file, through the Radarr API:
 
 | Guard | Value | Effect |
 |-------|-------|--------|
-| `maxDeletions` | 5 | More corrupt files in one run aborts the run, deleting nothing, and fails the Job (`KubeJobFailed`): that many at once is far likelier a NAS or mount fault |
+| `maxDeletions` | 50 | More corrupt files in one run aborts the run, deleting nothing, and fails the Job (`KubeJobFailed`): that many at once is far likelier a NAS or mount fault |
 | `minAgeMinutes` | 360 | Files changed recently are skipped (import or upgrade in progress) |
 | missing file | — | Skipped; Radarr's own disk scan handles missing files |
+| `unsupportedExtensions` | `iso` | Disc images ffprobe cannot read as a video container are skipped, never judged corrupt |
 | `probeTimeoutSeconds` | 120 | A probe that times out is inconclusive, never a deletion |
 | `dryRun` | false | `true` logs what would be done and changes nothing |
 

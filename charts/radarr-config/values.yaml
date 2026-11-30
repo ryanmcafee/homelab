@@ -28,7 +28,9 @@ corruptionScan:
   minAgeMinutes: 360
   # More corrupt files than this in one run aborts the run without deleting
   # anything: that many at once points at the NAS or the mount, not the files.
-  maxDeletions: 5
+  maxDeletions: 50
+  # Space-separated file extensions ffprobe cannot check (disc images); skipped, never deleted.
+  unsupportedExtensions: "iso"
   # Mark the grabbed release failed so the search does not grab it again.
   blocklistRelease: true
   # Seconds a finished Job is kept (cronjob-ttl policy, tests/policy/workload.rego).

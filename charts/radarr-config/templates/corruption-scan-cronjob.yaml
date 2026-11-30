@@ -96,6 +96,8 @@ spec:
                   value: {{ .blocklistRelease | toString | quote }}
                 - name: MAX_DELETIONS
                   value: {{ .maxDeletions | toString | quote }}
+                - name: UNSUPPORTED_EXTENSIONS
+                  value: {{ .unsupportedExtensions | quote }}
                 - name: MIN_AGE_MINUTES
                   value: {{ .minAgeMinutes | toString | quote }}
                 - name: PROBE_TIMEOUT
