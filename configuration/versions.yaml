@@ -114,7 +114,7 @@ charts:
   litellm: "1.111.1"
   # Cluster-wide codesearch (docs/apps/codesearch.md); the chart's image tag is the same version.
   # renovate: datasource=helm depName=codesearch registryUrl=https://ryanmcafee.github.io/codesearch
-  codesearch: "1.7.1"
+  codesearch: "1.7.2"
 images:
   homelab-cmp: "0.1.63"
   # Alert triage agent image (Dockerfile.triage-agent, .github/workflows/triage-agent-image.yml);
