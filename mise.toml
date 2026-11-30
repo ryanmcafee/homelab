@@ -67,7 +67,8 @@ pluto = "5.24.6"          # Detect deprecated apiVersions ahead of upgrades
 "aqua:prometheus/alertmanager" = "0.35.1"
 
 # Security scanning (security-scan.yml)
-"pipx:checkov" = "3.4.11"
+# Wheels only: resolution skips dependency versions without a wheel for the pinned Python instead of compiling them.
+"pipx:checkov" = { version = "3.4.11", install_env = { PIP_ONLY_BINARY = ":all:", UV_NO_BUILD = "1" } }
 
 # Secrets Management
 op = "latest"          # 1Password CLI for secrets management
