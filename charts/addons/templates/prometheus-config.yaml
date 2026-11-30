@@ -32,6 +32,10 @@ spec:
           notifications:
             secretName: {{ (index .Values "kube-prometheus-stack" "alertmanager" "notifications" "secretName") | quote }}
             onePasswordItemPath: {{ (index .Values "kube-prometheus-stack" "alertmanager" "notifications" "onePasswordItemPath") | quote }}
+        # The Grafana admin login Secret the kube-prometheus-stack Application reads.
+        grafanaAdmin:
+          secretName: {{ (index .Values "kube-prometheus-stack" "grafana" "admin" "secretName") | quote }}
+          onePasswordItemPath: {{ (index .Values "kube-prometheus-stack" "grafana" "admin" "onePasswordItemPath") | quote }}
         # The read-only GitHub token of the github-pr-exporter Application.
         githubPrAlerts:
           secretName: {{ (index .Values "github-pr-exporter" "secretName") | quote }}

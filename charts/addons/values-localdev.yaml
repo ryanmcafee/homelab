@@ -821,9 +821,12 @@ kube-prometheus-stack:
 
   grafana:
     enabled: true
-    # With a secret store the password comes from 1Password; without one a
-    # fixed dev password is the only way to log in.
+    # With a secret store the login comes from 1Password item GRAFANA_ADMIN_1P_PATH
+    # (Secret <secretName> from prometheus-config); without one a fixed dev password.
     adminPassword: "admin"
+    admin:
+      secretName: grafana-admin
+      onePasswordItemPath: ""
 
     # Run as apps:users (568:100) to match NFS PVC permissions
     securityContext:

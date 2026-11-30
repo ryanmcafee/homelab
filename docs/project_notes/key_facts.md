@@ -209,6 +209,7 @@ trusting a prose table.
 | Paperclip agent credentials | `op://homelab/paperclip-api-keys`: `CLAUDE_CODE_OAUTH_TOKEN` (Claude subscription token from `claude setup-token`; the default). `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` (API billing) reach the pod only with `charts/paperclip` `adapters.apiKeys.anthropic.enabled` / `adapters.apiKeys.openai.enabled`, each independently (chart `spec.env`, never the operator's all-or-nothing `apiKeysSecretRef`; an API key wins for Claude). Codex reads `/paperclip/.codex/auth.json` (`codex login --with-api-key` or `--device-auth` in the pod), never the host env |
 | ClickHouse log writer (collectors) | `op://homelab/clickhouse-otel/password` (`CLICKHOUSE_OTEL_1P_PATH`) |
 | ClickHouse log reader (Grafana datasource) | `op://homelab/clickhouse-grafana/password` (`CLICKHOUSE_GRAFANA_1P_PATH`) |
+| Grafana admin login | `op://homelab/grafana-admin` fields `username`, `password` (`GRAFANA_ADMIN_1P_PATH`); after changing the password run `grafana cli admin reset-admin-password` in the pod, since Grafana keeps the one in its database |
 
 ## Tips
 

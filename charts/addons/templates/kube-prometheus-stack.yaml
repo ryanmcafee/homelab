@@ -81,7 +81,15 @@ spec:
         grafana:
           enabled: {{ index .Values "kube-prometheus-stack" "grafana" "enabled" }}
 
+          {{- $grafanaAdmin := index .Values "kube-prometheus-stack" "grafana" "admin" }}
+          {{- if $grafanaAdmin.onePasswordItemPath }}
+          admin:
+            existingSecret: {{ $grafanaAdmin.secretName | quote }}
+            userKey: username
+            passwordKey: password
+          {{- else }}
           adminPassword: {{ index .Values "kube-prometheus-stack" "grafana" "adminPassword" | quote }}
+          {{- end }}
 
           persistence:
             enabled: {{ index .Values "kube-prometheus-stack" "grafana" "persistence" "enabled" }}
