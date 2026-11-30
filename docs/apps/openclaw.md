@@ -250,6 +250,36 @@ The remaining ClusterRole exists because `OpenClawClusterDefaults` is cluster-sc
 Secret access. Residual risk: a compromised controller still reaches credentials in `openclaw` and
 `openclaw-system`.
 
+### Metrics
+
+The pinned chart (0.40.0) starts the manager with `--metrics-bind-address=:8443
+--metrics-secure=true`. controller-runtime then authenticates and authorizes every `/metrics`
+request by creating a TokenReview and a SubjectAccessReview as the operator ServiceAccount, and the
+chart never grants that: its only metrics RBAC is `ClusterRole/openclaw-operator-metrics-reader`,
+which is for the scraper. The failed review comes back as **HTTP 500**, so with the ServiceMonitor on
+every scrape failed and `TargetDown` fired for `openclaw-system/openclaw-operator-metrics`.
+
+`charts/applications/templates/openclaw.yaml` therefore renders, only while
+`openclaw.operator.serviceMonitor.enabled` is true, the kubebuilder `metrics_auth_role` the chart
+leaves out:
+
+| Object | Grants |
+|---|---|
+| `ClusterRole/openclaw-operator-metrics-auth` | `create` on `authentication.k8s.io/tokenreviews` and `authorization.k8s.io/subjectaccessreviews`, nothing else |
+| `ClusterRoleBinding/openclaw-operator-metrics-auth` | that role to `ServiceAccount openclaw-system/openclaw-operator` only |
+
+It reads and changes no object and no Secret; it only lets the operator ask whether a token is valid
+and allowed to `get /metrics`. Prometheus is then authorized by kube-prometheus-stack's own
+`nonResourceURLs: /metrics` grant. Both objects belong to the `applications` parent, not the upstream
+chart, so `validateOpenClawRBAC`'s allowlist for the chart stays as strict as above.
+`validateOpenClawMetricsAuth` (`internal/verify/openclaw.go`, check `gitops/<env>/openclaw-intent`)
+fails level 0 when the effective operator values scrape metrics and the role or binding is missing,
+grants more, or binds anyone else.
+
+Remove both once an upstream chart ships its own metrics-auth role: confirm it in the new chart's
+projection under `internal/verify/testdata/openclaw/` in the upgrade PR, then drop the template block
+and the check together.
+
 ## Backups: not implemented, and why
 
 The operator ships backup and restore Jobs plus a CronJob (`spec.backup`, `spec.restoreFrom`,

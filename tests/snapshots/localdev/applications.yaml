@@ -792,6 +792,50 @@ data:
     
 
 ---
+# Source: applications/templates/openclaw.yaml
+# Metrics auth for the operator (docs/apps/openclaw.md#metrics). The pinned chart
+# starts the manager with --metrics-secure=true, so controller-runtime checks
+# every /metrics request with a TokenReview and a SubjectAccessReview made as the
+# operator ServiceAccount, but the chart never grants either; the failed review
+# is answered with HTTP 500 and the target is TargetDown. This is the kubebuilder
+# metrics_auth_role the chart leaves out. It lives here, not in the upstream
+# chart, so validateOpenClawRBAC's allowlist for the chart stays strict;
+# internal/verify/openclaw.go (validateOpenClawMetricsAuth) pins it to exactly
+# these two create grants and this one subject.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openclaw-operator-metrics-auth
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["subjectaccessreviews"]
+    verbs: ["create"]
+
+---
+# Source: applications/templates/openclaw.yaml
+# The subject is the chart's ServiceAccount (releaseName openclaw-operator); a
+# binding may precede its wave-11 creation.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openclaw-operator-metrics-auth
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openclaw-operator-metrics-auth
+subjects:
+  - kind: ServiceAccount
+    name: openclaw-operator
+    namespace: openclaw-system
+
+---
 # Source: applications/templates/flaresolverr.yaml
 apiVersion: batch/v1
 kind: Job

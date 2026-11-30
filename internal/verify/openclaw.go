@@ -54,6 +54,9 @@ func OpenClawCheck(ctx context.Context, runner Runner, env string, rendered map[
 	if err = validateOpenClawIntent(values, src.Namespace, instance); err != nil {
 		return fail(err)
 	}
+	if err = validateOpenClawMetricsAuth(values, rendered, src.Namespace); err != nil {
+		return fail(err)
+	}
 	if upstream {
 		kubeVersion := ""
 		if len(kubeVersions) > 0 {
@@ -236,6 +239,86 @@ func validateOpenClawIntent(values map[string]any, operator, instance string) er
 	rbac, ok := values["rbac"].(map[string]any)
 	if !ok || rbac["aggregateToDefaultRoles"] != false {
 		return fmt.Errorf("OpenClaw requires rbac.aggregateToDefaultRoles=false")
+	}
+	return nil
+}
+
+const (
+	openClawMetricsAuthRole        = "openclaw-operator-metrics-auth"
+	openClawOperatorServiceAccount = "openclaw-operator"
+)
+
+// The pinned chart starts the manager with --metrics-secure=true, so
+// controller-runtime authenticates and authorizes every /metrics request with a
+// TokenReview and a SubjectAccessReview made as the operator ServiceAccount. The
+// chart never grants that, and controller-runtime answers the failed review with
+// HTTP 500, so a scraped operator is TargetDown. When metrics are scraped the
+// parent render (charts/applications/templates/openclaw.yaml) must carry the
+// kubebuilder metrics-auth ClusterRole -- exactly create on those two resources
+// -- bound only to the operator ServiceAccount. It stays outside the upstream
+// RBAC allowlist in validateOpenClawRBAC.
+func validateOpenClawMetricsAuth(values map[string]any, rendered map[string][]Doc, operatorNamespace string) error {
+	metrics, _ := values["metrics"].(map[string]any)
+	monitor, _ := metrics["serviceMonitor"].(map[string]any)
+	if metrics["enabled"] != true || monitor["enabled"] != true {
+		return nil
+	}
+	var roles, bindings []Doc
+	for _, chart := range sortedKeys(rendered) {
+		for _, d := range rendered[chart] {
+			if d.Group() != "rbac.authorization.k8s.io" {
+				continue
+			}
+			switch {
+			case d.Kind() == "ClusterRole" && d.Name() == openClawMetricsAuthRole:
+				roles = append(roles, d)
+			case d.Kind() == "ClusterRoleBinding" && d.GetString("roleRef", "kind") == "ClusterRole" && d.GetString("roleRef", "name") == openClawMetricsAuthRole:
+				bindings = append(bindings, d)
+			}
+		}
+	}
+	fail := func(s string) error {
+		return fmt.Errorf("OpenClaw operator metrics are scraped with --metrics-secure=true but %s; every scrape would return HTTP 500 (TargetDown). Render ClusterRole %s (create on authentication.k8s.io/tokenreviews and authorization.k8s.io/subjectaccessreviews only) bound to ServiceAccount %s/%s", s, openClawMetricsAuthRole, operatorNamespace, openClawOperatorServiceAccount)
+	}
+	if len(roles) != 1 {
+		return fail(fmt.Sprintf("%d ClusterRole %s documents are rendered", len(roles), openClawMetricsAuthRole))
+	}
+	if _, ok := roles[0].Get("aggregationRule"); ok {
+		return fail("the metrics-auth ClusterRole must not aggregate other roles")
+	}
+	want := map[string]bool{"authentication.k8s.io/tokenreviews": false, "authorization.k8s.io/subjectaccessreviews": false}
+	rules := roles[0].GetSlice("rules")
+	if len(rules) != len(want) {
+		return fail("the metrics-auth ClusterRole must have exactly two rules")
+	}
+	for _, raw := range rules {
+		rule, ok := raw.(map[string]any)
+		if !ok || len(rule) != 3 {
+			return fail("each metrics-auth rule must set only apiGroups, resources and verbs")
+		}
+		groups, gerr := rbacStrings(rule["apiGroups"], true)
+		resources, rerr := rbacStrings(rule["resources"], false)
+		verbs, verr := rbacStrings(rule["verbs"], false)
+		if gerr != nil || rerr != nil || verr != nil || len(groups) != 1 || len(resources) != 1 || len(verbs) != 1 || verbs[0] != "create" {
+			return fail("each metrics-auth rule must grant only create on one resource")
+		}
+		key := groups[0] + "/" + resources[0]
+		seen, known := want[key]
+		if !known || seen {
+			return fail("the metrics-auth ClusterRole grants unexpected " + key)
+		}
+		want[key] = true
+	}
+	if len(bindings) != 1 {
+		return fail(fmt.Sprintf("%d ClusterRoleBindings reference %s", len(bindings), openClawMetricsAuthRole))
+	}
+	subjects := bindings[0].GetSlice("subjects")
+	if bindings[0].GetString("roleRef", "apiGroup") != "rbac.authorization.k8s.io" || len(subjects) != 1 {
+		return fail("the metrics-auth ClusterRoleBinding must have exactly one subject")
+	}
+	s, ok := subjects[0].(map[string]any)
+	if !ok || s["kind"] != "ServiceAccount" || s["name"] != openClawOperatorServiceAccount || s["namespace"] != operatorNamespace {
+		return fail("the metrics-auth ClusterRoleBinding does not bind the operator ServiceAccount")
 	}
 	return nil
 }
