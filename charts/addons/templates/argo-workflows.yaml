@@ -111,10 +111,19 @@ spec:
         controller:
           {{- if index .Values "argo-workflows" "controller" "serviceMonitor" }}
           # Workflow custom metrics appear here as argo_workflows_<name>.
+          # Pin the transport on both sides (TargetDown, 2026-11-30): v4 serves
+          # TLS when secure is unset, and the chart ServiceMonitor has no
+          # tlsConfig, so the listener must be plain HTTP. The listener reads
+          # metricsConfig only at startup, so restart on ConfigMap change.
+          # Enforced by tests/policy/workflows-metrics.rego.
           metricsConfig:
             enabled: true
+            secure: false
+            scheme: http
           serviceMonitor:
             enabled: true
+          configMap:
+            restartOnChange: true
           {{- end }}
           resources:
             {{- toYaml (index .Values "argo-workflows" "controller" "resources") | nindent 12 }}
