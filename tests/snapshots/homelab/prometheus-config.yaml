@@ -117,6 +117,19 @@ spec:
   itemPath: "vaults/homelab/items/github-pr-alerts"
 
 ---
+# Source: prometheus-config/templates/grafana-admin.yaml
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: grafana-admin
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: prometheus
+    app.kubernetes.io/component: grafana-admin
+spec:
+  itemPath: "vaults/homelab/items/grafana-admin"
+
+---
 # Source: prometheus-config/templates/argo-rollouts-monitor.yaml
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor

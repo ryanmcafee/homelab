@@ -3482,8 +3482,10 @@ spec:
 
         grafana:
           enabled: true
-
-          adminPassword: ""
+          admin:
+            existingSecret: "grafana-admin"
+            userKey: username
+            passwordKey: password
 
           persistence:
             enabled: true
@@ -6171,6 +6173,10 @@ spec:
           notifications:
             secretName: "alertmanager-notifications"
             onePasswordItemPath: "vaults/homelab/items/alertmanager-notifications"
+        # The Grafana admin login Secret the kube-prometheus-stack Application reads.
+        grafanaAdmin:
+          secretName: "grafana-admin"
+          onePasswordItemPath: "vaults/homelab/items/grafana-admin"
         # The read-only GitHub token of the github-pr-exporter Application.
         githubPrAlerts:
           secretName: "github-pr-alerts"

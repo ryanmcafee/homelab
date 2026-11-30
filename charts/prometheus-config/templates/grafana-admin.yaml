@@ -1,0 +1,13 @@
+{{- if .Values.grafanaAdmin.onePasswordItemPath }}
+---
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ .Values.grafanaAdmin.secretName }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: {{ .Chart.Name | trimSuffix "-config" }}
+    app.kubernetes.io/component: grafana-admin
+spec:
+  itemPath: {{ .Values.grafanaAdmin.onePasswordItemPath | quote }}
+{{- end }}
