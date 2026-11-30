@@ -35,12 +35,13 @@ For each corrupt file, through the Radarr API:
 
 ## API key
 
-By default the Job reads `<ApiKey>` from Radarr's `config.xml`: it mounts Radarr's config claim
-(`RADARR_CONFIG_PVC`) read-only, and because that claim is ReadWriteOnce the pod has a required
-`podAffinity` to the Radarr pod, so it runs on the same node. If Radarr is not running the Job
-stays Pending and fails at `activeDeadlineSeconds` (6 h); the next day's run tries again.
-To use a Secret instead, set `corruptionScan.apiKeySecret.name` (and `.key`); the config mount
-and affinity are then dropped.
+When `RADARR_1P_PATH` is set (homelab), the Job reads the key from the `radarr-api-key` Secret,
+the same 1Password item the import sweep uses, and runs on any node.
+
+Without it (Kind), the Job reads `<ApiKey>` from Radarr's `config.xml`: it mounts Radarr's config
+claim (`RADARR_CONFIG_PVC`) read-only, and because that claim is ReadWriteOnce the pod has a
+required `podAffinity` to the Radarr pod. If that node has no CPU to spare, or Radarr is not
+running, the Job stays Pending and fails at `activeDeadlineSeconds` (6 h).
 
 ## Operating it
 

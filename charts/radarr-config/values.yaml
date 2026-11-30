@@ -37,9 +37,8 @@ corruptionScan:
   ttlSecondsAfterFinished: 86400
   activeDeadlineSeconds: 21600
   radarrUrl: http://radarr.media.svc.cluster.local:7878
-  # API key source. With apiKeySecret.name empty the Job mounts Radarr's config
-  # PVC read-only and reads <ApiKey> from config.xml; the claim is ReadWriteOnce,
-  # so the pod is scheduled onto the node running Radarr (podAffinity on radarrPodLabels).
+  # API key source. With apiKeySecret.name set (homelab: importSweep's radarr-api-key) the pod runs on any node;
+  # empty, it reads <ApiKey> from Radarr's ReadWriteOnce config PVC on Radarr's node (podAffinity on radarrPodLabels).
   apiKeySecret:
     name: ""
     key: api-key

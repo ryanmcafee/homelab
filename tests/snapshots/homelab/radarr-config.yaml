@@ -3884,15 +3884,6 @@ spec:
             runAsGroup: 100
             fsGroup: 100
             fsGroupChangePolicy: OnRootMismatch
-          # Radarr's config claim is ReadWriteOnce: share the node Radarr runs on.
-          affinity:
-            podAffinity:
-              requiredDuringSchedulingIgnoredDuringExecution:
-                - topologyKey: kubernetes.io/hostname
-                  labelSelector:
-                    matchLabels:
-                      app.kubernetes.io/instance: radarr
-                      app.kubernetes.io/name: radarr
           containers:
             - name: scan
               image: "linuxserver/ffmpeg:9.0-cli-ls84"
@@ -3901,8 +3892,11 @@ spec:
               env:
                 - name: RADARR_URL
                   value: "http://radarr.media.svc.cluster.local:7878"
-                - name: CONFIG_XML
-                  value: /radarr-config/config.xml
+                - name: RADARR_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: "radarr-api-key"
+                      key: "api-key"
                 - name: DRY_RUN
                   value: "false"
                 - name: DEEP_CHECK
@@ -3935,9 +3929,6 @@ spec:
                 - name: movies
                   mountPath: /movies
                   readOnly: true
-                - name: radarr-config
-                  mountPath: /radarr-config
-                  readOnly: true
                 - name: tmp
                   mountPath: /tmp
               resources:
@@ -3955,10 +3946,6 @@ spec:
               nfs:
                 server: "truenas.replaceme-domain.com"
                 path: "/mnt/storage/movies"
-                readOnly: true
-            - name: radarr-config
-              persistentVolumeClaim:
-                claimName: "radarr-config"
                 readOnly: true
             - name: tmp
               emptyDir: {}
@@ -4166,7 +4153,7 @@ spec:
 
 ---
 # Source: radarr-config/templates/api-key-secret.yaml
-# The import sweep's and release policy's API key (field api-key, equal to <ApiKey> in the app's config.xml).
+# The import sweep's, release policy's and corruption scan's API key (field api-key, equal to <ApiKey> in the app's config.xml).
 apiVersion: onepassword.com/v1
 kind: OnePasswordItem
 metadata:
