@@ -14,6 +14,7 @@ route and hostname object in the GitOps repo. Evaluated by `internal/verify.Poli
 | `workload.rego` | `image-latest`, `container-resources`, `cronjob-ttl`. |
 | `httproute.rego` | `httproute-parent`, `httproute-target`, `no-ingress`. |
 | `workflows-auth.rego` | `workflows-auth`: authentication on routed Argo Workflows Applications. |
+| `workflows-metrics.rego` | `workflows-metrics`: scrape transport of a ServiceMonitor-scraped Argo Workflows controller. |
 | `secret.rego` | `inline-secret`. |
 | `hostname.rego` | `hostname-domain`, plus the domain-missing safety net. |
 | `*_test.rego` | Rego unit tests (`conftest verify -p tests/policy`). |
@@ -39,6 +40,7 @@ route and hostname object in the GitOps repo. Evaluated by `internal/verify.Poli
 | `httproute-target` | `HTTPRoute` annotations, and `annotations` under an `httpRoute`/`gatewayApi` key in an `Application`'s inline helm values | No `external-dns.alpha.kubernetes.io/target`. The `gateway-httproute` source ignores it on a route and takes targets from the Gateway (`dnsTarget` in `charts/envoy-gateway-config`). |
 | `no-ingress` | `networking.k8s.io` `Ingress`, and any `ingress...enabled: true` in an `Application`'s inline helm values (outside a `networkPolicy` key) | Absent. Envoy Gateway does not implement Ingress, so an Ingress applies cleanly and is never served; use an HTTPRoute (the chart's native route support). |
 | `workflows-auth` | `Application` sources with chart `argo-workflows` | Enabled `server.httproute` requires explicit `server.authMode: sso` or `client`. Missing/empty/unknown auth and `server` are denied. |
+| `workflows-metrics` | `Application` sources with chart `argo-workflows` and inspectable values (others are already denied by `workflows-auth`) | When `controller.serviceMonitor.enabled` is `true`: `controller.metricsConfig.secure: false` and `scheme: http` (v4 serves TLS when `secure` is unset; the chart ServiceMonitor has no `tlsConfig`), and `controller.configMap.restartOnChange: true` (the metrics listener reads its config only at startup). |
 | `inline-secret` | `Secret` | `data`/`stringData` keys are a subset of `name, url, type, enableOCI, project, insecure` (the ArgoCD repository-secret shape). Anything else is treated as inline secret material that should live in 1Password/SOPS instead. |
 | `hostname-domain` | `HTTPRoute` `hostnames`, `Gateway` listener `hostname`, cert-manager `Certificate` `dnsNames`, external-dns `DNSEndpoint` `dnsName`, **and** any hostname embedded in an `Application`'s inline `spec.source.helm.values`/`valuesObject` (a value under a `host`/`hostname`/`hosts[]`/`hostnames[]`/`dnsNames[]`/`commonName`/`externalHostname` key, or the host of an http(s) `url`, anywhere in the parsed tree) | Is `data.domain` itself or ends with `.` + `data.domain` (the environment's base domain). |
 

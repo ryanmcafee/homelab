@@ -190,6 +190,7 @@ function allFailureMessages(results: ConftestResult[]): string[] {
 // with no negative fixture at all would mean nothing ever proves it fires.
 const ALL_RULE_IDS = [
   "workflows-auth",
+  "workflows-metrics",
   "app-finalizer",
   "app-sync-wave",
   "app-ssa",

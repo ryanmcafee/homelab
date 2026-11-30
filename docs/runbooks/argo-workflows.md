@@ -32,3 +32,26 @@ executor cannot upload logs and the step errors. `charts/triage-agent` reads it 
   log once the pod is gone.
 - CLI: `argo archive list -n <namespace>`, `argo archive get <uid>`.
 - Database: `kubectl -n argo-workflows exec -it argo-workflows-postgres-1 -- psql argo -c 'select name, phase, finishedat from argo_archived_workflows order by finishedat desc limit 20'`.
+
+## Metrics / TargetDown
+
+The controller exposes `argo_workflows_*` (including the codesearch backup timestamp behind
+`CodesearchBackupMissing`) on port 9090 when `argo-workflows.controller.serviceMonitor` is on.
+Both sides of the scrape must agree on the transport:
+
+- v4 serves the metrics listener over self-signed TLS when `metricsConfig.secure` is unset, but
+  the chart ServiceMonitor has no `tlsConfig`. The template therefore pins `secure: false` and
+  `scheme: http`.
+- The listener reads `metricsConfig` only at startup; the config watcher reloads the ConfigMap
+  but not the listener. `configMap.restartOnChange: true` rolls the pod on every ConfigMap change.
+- `tests/policy/workflows-metrics.rego` fails level 0 if either pairing is dropped.
+
+A plain-HTTP scrape of a TLS listener shows as `server returned HTTP status 400 Bad Request` in
+Prometheus target health and `http: TLS handshake error ... client sent an HTTP request to an HTTPS
+server` in the controller log. Check read-only:
+
+- Prometheus `/api/v1/targets`, scrape pool
+  `serviceMonitor/argo-workflows/argo-workflows-workflow-controller/0`: `health` and `lastError`.
+- `kubectl -n argo-workflows logs deploy/argo-workflows-workflow-controller | grep -E "Self Signed|Starting prometheus server|TLS handshake"`:
+  a "Generating Self Signed TLS Certificates" line at startup means the listener is TLS, whatever
+  the ConfigMap says now.
