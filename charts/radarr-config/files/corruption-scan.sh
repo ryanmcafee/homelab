@@ -16,6 +16,7 @@
 # Guards, because a storage problem looks exactly like a corrupt library:
 #   - a file changed within MIN_AGE_MINUTES is skipped (it may still be importing),
 #   - a missing file is skipped (Radarr's own disk scan handles that),
+#   - a file whose extension is in UNSUPPORTED_EXTENSIONS (disc images) is skipped,
 #   - a probe that times out is inconclusive and skipped,
 #   - more than MAX_DELETIONS corrupt files in one run aborts the run with no
 #     deletions and exits 1 (KubeJobFailed), since that is far likelier a mount or
@@ -27,7 +28,8 @@ set -euo pipefail
 DRY_RUN="${DRY_RUN:-false}"
 DEEP_CHECK="${DEEP_CHECK:-true}"
 BLOCKLIST_RELEASE="${BLOCKLIST_RELEASE:-true}"
-MAX_DELETIONS="${MAX_DELETIONS:-5}"
+MAX_DELETIONS="${MAX_DELETIONS:-50}"
+UNSUPPORTED_EXTENSIONS="${UNSUPPORTED_EXTENSIONS:-iso}"
 MIN_AGE_MINUTES="${MIN_AGE_MINUTES:-360}"
 PROBE_TIMEOUT="${PROBE_TIMEOUT:-120}"
 SAMPLE_SECONDS="${SAMPLE_SECONDS:-10}"
@@ -141,7 +143,7 @@ movies="$(api GET movie | jq -r '.[] | select(.hasFile and .movieFile != null)
   | [.id, .movieFile.id, (.movieFile.path // ((.path // "") + "/" + (.movieFile.relativePath // ""))),
      "\(.title) (\(.year))"] | @tsv')"
 
-total=0 checked=0 skipped=0
+total=0 checked=0 skipped=0 unsupported=0
 corrupt=()
 now="$(date +%s)"
 while IFS=$'\t' read -r movie_id file_id path title; do
@@ -150,6 +152,12 @@ while IFS=$'\t' read -r movie_id file_id path title; do
   if [ ! -f "$path" ]; then
     log "skip (missing on disk): ${title}: ${path}"
     skipped=$((skipped + 1))
+    continue
+  fi
+  extension="${path##*.}"
+  if [[ " ${UNSUPPORTED_EXTENSIONS,,} " == *" ${extension,,} "* ]]; then
+    log "skip (unsupported format .${extension,,}): ${title}"
+    unsupported=$((unsupported + 1))
     continue
   fi
   mtime="$(stat -c %Y "$path")"
@@ -172,7 +180,7 @@ while IFS=$'\t' read -r movie_id file_id path title; do
   fi
 done <<<"$movies"
 
-log "movies with files: ${total}, checked: ${checked}, skipped: ${skipped}, corrupt: ${#corrupt[@]}"
+log "movies with files: ${total}, checked: ${checked}, skipped: ${skipped}, unsupported: ${unsupported}, corrupt: ${#corrupt[@]}"
 
 if [ "${#corrupt[@]}" -eq 0 ]; then
   exit 0

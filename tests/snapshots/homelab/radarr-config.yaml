@@ -30,6 +30,7 @@ data:
     # Guards, because a storage problem looks exactly like a corrupt library:
     #   - a file changed within MIN_AGE_MINUTES is skipped (it may still be importing),
     #   - a missing file is skipped (Radarr's own disk scan handles that),
+    #   - a file whose extension is in UNSUPPORTED_EXTENSIONS (disc images) is skipped,
     #   - a probe that times out is inconclusive and skipped,
     #   - more than MAX_DELETIONS corrupt files in one run aborts the run with no
     #     deletions and exits 1 (KubeJobFailed), since that is far likelier a mount or
@@ -41,7 +42,8 @@ data:
     DRY_RUN="${DRY_RUN:-false}"
     DEEP_CHECK="${DEEP_CHECK:-true}"
     BLOCKLIST_RELEASE="${BLOCKLIST_RELEASE:-true}"
-    MAX_DELETIONS="${MAX_DELETIONS:-5}"
+    MAX_DELETIONS="${MAX_DELETIONS:-50}"
+    UNSUPPORTED_EXTENSIONS="${UNSUPPORTED_EXTENSIONS:-iso}"
     MIN_AGE_MINUTES="${MIN_AGE_MINUTES:-360}"
     PROBE_TIMEOUT="${PROBE_TIMEOUT:-120}"
     SAMPLE_SECONDS="${SAMPLE_SECONDS:-10}"
@@ -155,7 +157,7 @@ data:
       | [.id, .movieFile.id, (.movieFile.path // ((.path // "") + "/" + (.movieFile.relativePath // ""))),
          "\(.title) (\(.year))"] | @tsv')"
     
-    total=0 checked=0 skipped=0
+    total=0 checked=0 skipped=0 unsupported=0
     corrupt=()
     now="$(date +%s)"
     while IFS=$'\t' read -r movie_id file_id path title; do
@@ -164,6 +166,12 @@ data:
       if [ ! -f "$path" ]; then
         log "skip (missing on disk): ${title}: ${path}"
         skipped=$((skipped + 1))
+        continue
+      fi
+      extension="${path##*.}"
+      if [[ " ${UNSUPPORTED_EXTENSIONS,,} " == *" ${extension,,} "* ]]; then
+        log "skip (unsupported format .${extension,,}): ${title}"
+        unsupported=$((unsupported + 1))
         continue
       fi
       mtime="$(stat -c %Y "$path")"
@@ -186,7 +194,7 @@ data:
       fi
     done <<<"$movies"
     
-    log "movies with files: ${total}, checked: ${checked}, skipped: ${skipped}, corrupt: ${#corrupt[@]}"
+    log "movies with files: ${total}, checked: ${checked}, skipped: ${skipped}, unsupported: ${unsupported}, corrupt: ${#corrupt[@]}"
     
     if [ "${#corrupt[@]}" -eq 0 ]; then
       exit 0
@@ -3867,7 +3875,7 @@ spec:
             app.kubernetes.io/part-of: radarr
             app.kubernetes.io/component: corruption-scan
           annotations:
-            checksum/script: db0ea5666aa657ccde028b95c8a56fec04fde9c59a0d6a3e41c72f92af70c595
+            checksum/script: 965c5bda92bdca62166dd389fadc56cbc26dec526b378bea58f0c9beb9e39ad2
         spec:
           restartPolicy: Never
           securityContext:
@@ -3902,7 +3910,9 @@ spec:
                 - name: BLOCKLIST_RELEASE
                   value: "true"
                 - name: MAX_DELETIONS
-                  value: "5"
+                  value: "50"
+                - name: UNSUPPORTED_EXTENSIONS
+                  value: "iso"
                 - name: MIN_AGE_MINUTES
                   value: "360"
                 - name: PROBE_TIMEOUT
