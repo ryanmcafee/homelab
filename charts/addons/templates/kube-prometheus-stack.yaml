@@ -21,6 +21,8 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
+  # Each history entry copies the ~100 KB inline values; ten exceed the etcd object size limit.
+  revisionHistoryLimit: 3
   source:
     repoURL: {{ index .Values "kube-prometheus-stack" "chart" "repo" }}
     chart: {{ index .Values "kube-prometheus-stack" "chart" "name" }}
