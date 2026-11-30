@@ -106,7 +106,7 @@ Gateway configuration, and test coverage.
   followed by the Kind loop. A PR with the `preview` label can get its own production
   namespace; see the [preview runbook](docs/runbooks/previews.md).
 - Renovate automerges non-major updates only when the upstream chart diff passes the
-  same gates (ADR-014).
+  same gates.
 - `task config:guard` blocks real IP addresses, hostnames, and email addresses from
   being committed.
 - `task docs:check` checks the versions and counts on this page against the repository.
