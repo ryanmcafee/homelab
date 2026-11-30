@@ -1019,13 +1019,14 @@ kube-prometheus-stack:
       enabled: true
       hostname: {{ .Values.GRAFANA_HOSTNAME.Value }}
 
+    # Grafana 13.3 holds ~230Mi after startup and is OOMKilled at a 256Mi limit.
     resources:
       requests:
         cpu: {{ if $localdev }}50m{{ else }}100m{{ end }}
-        memory: {{ if $localdev }}128Mi{{ else }}256Mi{{ end }}
+        memory: {{ if $localdev }}256Mi{{ else }}384Mi{{ end }}
       limits:
         cpu: {{ if $localdev }}200m{{ else }}500m{{ end }}
-        memory: {{ if $localdev }}256Mi{{ else }}768Mi{{ end }}
+        memory: {{ if $localdev }}768Mi{{ else }}1Gi{{ end }}
 {{- if not $localdev }}
 
     sidecarResources:
