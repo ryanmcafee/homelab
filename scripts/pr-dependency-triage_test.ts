@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { load } from "js-yaml";
+import { parse } from "./lib/yaml.ts";
 
 type Pull = {
   number: number;
@@ -10,7 +10,7 @@ type Pull = {
   labels: Array<{ name: string }>;
 };
 
-const workflow = load(
+const workflow = parse(
   readFileSync(
     new URL("../.github/workflows/pr-dependency-triage.yml", import.meta.url),
     "utf8",
