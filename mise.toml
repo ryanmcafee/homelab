@@ -68,7 +68,7 @@ pluto = "5.24.6"          # Detect deprecated apiVersions ahead of upgrades
 
 # Security scanning (security-scan.yml)
 # Wheels only: resolution skips dependency versions without a wheel for the pinned Python instead of compiling them.
-"pipx:checkov" = { version = "3.4.11", install_env = { PIP_ONLY_BINARY = ":all:", UV_NO_BUILD = "1" } }
+"pipx:checkov" = { version = "3.4.12", install_env = { PIP_ONLY_BINARY = ":all:", UV_NO_BUILD = "1" } }
 
 # Secrets Management
 op = "latest"          # 1Password CLI for secrets management
