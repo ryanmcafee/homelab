@@ -4,7 +4,9 @@ import { parse } from "./lib/yaml.ts";
 
 type ObjectMap = Record<string, unknown>;
 const command =
-  "set -o pipefail\ngit archive HEAD | docker build --no-cache --platform linux/amd64 --progress plain -f Dockerfile.toolchain -";
+  "set -o pipefail\ngit archive HEAD | docker build --secret id=github_token,env=GITHUB_TOKEN --no-cache --platform linux/amd64 --progress plain -f Dockerfile.toolchain -";
+export const githubExpression = (expression: string) => `\${{ ${expression} }}`;
+const tokenMount = "--mount=type=secret,id=github_token,required=false";
 
 // Deliberately allowlist this tiny workflow: new execution surfaces need review.
 export function checkBoundary(workflow: string, dockerfile: string): string[] {
@@ -69,11 +71,16 @@ export function checkBoundary(workflow: string, dockerfile: string): string[] {
   ]);
   require(options["persist-credentials"] ===
     false, "checkout: set persist-credentials: false");
-  const build = object(steps[1], "build", ["name", "shell", "run"]);
+  const build = object(steps[1], "build", ["name", "shell", "env", "run"]);
+  const buildEnv = object(build.env, "build.env", ["GITHUB_TOKEN"]);
+  require(buildEnv.GITHUB_TOKEN ===
+    githubExpression(
+      "github.token",
+    ), "build.env: pass only the read-only workflow token as GITHUB_TOKEN");
   require(build.shell === "bash", "build: use bash with pipefail");
   require(typeof build.run === "string" &&
     build.run.trim() ===
-      command, "build: use the literal pipefail git archive HEAD | docker build command; no credentials, caches, mounts, SSH, host networking or extra host execution");
+      command, "build: use the literal pipefail git archive HEAD | docker build command; only the github_token secret; no other credentials, caches, mounts, SSH, host networking or extra host execution");
   const instructions = dockerfile
     .replace(/\\\r?\n\s*/g, " ")
     .split("\n")
@@ -88,8 +95,10 @@ export function checkBoundary(workflow: string, dockerfile: string): string[] {
     Number(ubuntuBase[1]) % 2 ===
       0, "Dockerfile: pin the single Ubuntu LTS (even-year .04) base by verified SHA-256 digest");
   require(!instructions.some((line) =>
-    /^(ARG|ADD)\s|--mount[=\s]|--network[=\s]|--security[=\s]/i.test(line),
-  ), "Dockerfile: no build arguments, remote ADD, mounts or network/security entitlements");
+    /^(ARG|ADD)\s|--mount[=\s]|--network[=\s]|--security[=\s]/i.test(
+      line.replaceAll(tokenMount, ""),
+    ),
+  ), "Dockerfile: no build arguments, remote ADD, mounts other than the optional github_token secret, or network/security entitlements");
   const download = instructions.findIndex((line) =>
     /^RUN curl .*\/mise\/releases\/download\//.test(line),
   );
