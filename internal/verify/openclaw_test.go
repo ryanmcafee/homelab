@@ -309,3 +309,83 @@ func TestOpenClawUpgradeScopedValuesDoNotAuthorizeUnsafeRender(t *testing.T) {
 		})
 	}
 }
+
+const openClawMetricsAuth = `apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openclaw-operator-metrics-auth
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openclaw-operator-metrics-auth
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openclaw-operator-metrics-auth
+subjects:
+  - kind: ServiceAccount
+    name: openclaw-operator
+    namespace: operators
+`
+
+// The pinned chart serves /metrics behind controller-runtime's authn/authz
+// filter but never lets the operator create the reviews that filter needs, so
+// every scrape returns HTTP 500 (TargetDown). The parent must grant them.
+func TestOpenClawMetricsAuth(t *testing.T) {
+	scraped := map[string]any{"metrics": map[string]any{"enabled": true, "serviceMonitor": map[string]any{"enabled": true}}}
+	for _, tc := range []struct {
+		name, from, to string
+		values         map[string]any
+		omit           bool
+		bad            bool
+	}{
+		{name: "granted", values: scraped},
+		{name: "missing role and binding", values: scraped, omit: true, bad: true},
+		{name: "no binding", values: scraped, from: "---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding", to: "---\napiVersion: v1\nkind: ConfigMap", bad: true},
+		{name: "binding to other role", values: scraped, from: "  kind: ClusterRole\n  name: openclaw-operator-metrics-auth", to: "  kind: ClusterRole\n  name: other", bad: true},
+		{name: "wrong service account", values: scraped, from: "    name: openclaw-operator\n", to: "    name: default\n", bad: true},
+		{name: "wrong namespace", values: scraped, from: "namespace: operators", to: "namespace: agents", bad: true},
+		{name: "extra subject", values: scraped, from: "    namespace: operators\n", to: "    namespace: operators\n  - kind: Group\n    name: system:authenticated\n", bad: true},
+		{name: "extra verb", values: scraped, from: "    resources: [tokenreviews]\n    verbs: [create]", to: "    resources: [tokenreviews]\n    verbs: [create, get]", bad: true},
+		{name: "extra resource", values: scraped, from: "resources: [tokenreviews]", to: "resources: [tokenreviews, secrets]", bad: true},
+		{name: "wildcard verb", values: scraped, from: "    resources: [tokenreviews]\n    verbs: [create]", to: "    resources: [tokenreviews]\n    verbs: [\"*\"]", bad: true},
+		{name: "wildcard group", values: scraped, from: "apiGroups: [authentication.k8s.io]", to: "apiGroups: [\"*\"]", bad: true},
+		{name: "extra rule", values: scraped, from: "rules:\n", to: "rules:\n  - apiGroups: [\"\"]\n    resources: [secrets]\n    verbs: [get]\n", bad: true},
+		{name: "missing rule", values: scraped, from: "  - apiGroups: [authorization.k8s.io]\n    resources: [subjectaccessreviews]\n    verbs: [create]\n", to: "", bad: true},
+		{name: "resource names", values: scraped, from: "    resources: [tokenreviews]\n", to: "    resources: [tokenreviews]\n    resourceNames: [x]\n", bad: true},
+		{name: "aggregation", values: scraped, from: "rules:\n", to: "aggregationRule:\n  clusterRoleSelectors: [{matchLabels: {a: b}}]\nrules:\n", bad: true},
+		{name: "service monitor off", values: map[string]any{"metrics": map[string]any{"enabled": true, "serviceMonitor": map[string]any{"enabled": false}}}, omit: true},
+		{name: "metrics off", values: map[string]any{"metrics": map[string]any{"enabled": false, "serviceMonitor": map[string]any{"enabled": true}}}, omit: true},
+		{name: "values unset", values: map[string]any{}, omit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := openClawApps
+			if !tc.omit {
+				extra := openClawMetricsAuth
+				if tc.from != "" {
+					if !strings.Contains(extra, tc.from) {
+						t.Fatalf("fixture lacks %q", tc.from)
+					}
+					extra = strings.Replace(extra, tc.from, tc.to, 1)
+				}
+				body += "---\n" + extra
+			}
+			docs, err := ParseMultiDoc("applications", "homelab", []byte(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = validateOpenClawMetricsAuth(tc.values, map[string][]Doc{"applications": docs}, "operators")
+			if (err != nil) != tc.bad {
+				t.Fatalf("err=%v want bad=%v", err, tc.bad)
+			}
+		})
+	}
+}
