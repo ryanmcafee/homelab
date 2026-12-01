@@ -93,7 +93,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install go, helm, bun, kubeconform, pluto, task from mise.toml
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: go helm bun kubeconform pluto task
 
@@ -404,7 +404,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install bun, task from mise.toml
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: bun task
 
@@ -506,7 +506,7 @@ jobs:
 
       - name: Install go, helm, bun, embedme, task from mise.toml
         if: steps.guard.outputs.run == 'true'
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: node go helm bun npm:embedme task
 
