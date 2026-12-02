@@ -302,6 +302,14 @@
       allowedVersions: '<0.7.0',
     },
     {
+      // Operator 0.37.2 re-creates the GpuDevicePlugin DaemonSet such that the Arc B50 advertises
+      // gpu.intel.com/xe and gpu.intel.com/monitoring = 0 (Plex unschedulable). Lift once the cause is known and fixed.
+      matchPackageNames: [
+        'intel-device-plugins-operator',
+      ],
+      allowedVersions: '<0.37.2',
+    },
+    {
       // TrueCharts releases from these versions on require Kubernetes 1.33+ (Chart.yaml kubeVersion); lift once the cluster runs it.
       matchPackageNames: [
         'oci.trueforge.org/truecharts/flaresolverr',
