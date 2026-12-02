@@ -301,6 +301,20 @@
       ],
       allowedVersions: '<0.7.0',
     },
+    // The operator and the GPU plugin chart move together. 0.37.2 advertised zero
+    // gpu.intel.com/xe on the Arc node and left Plex Unschedulable (docs/project_notes/bugs.md,
+    // 2026-12-02); later releases still arrive as normal reviewable PRs.
+    {
+      groupName: 'Intel device plugins',
+      matchDatasources: [
+        'helm',
+      ],
+      matchPackageNames: [
+        'intel-device-plugins-gpu',
+        'intel-device-plugins-operator',
+      ],
+      allowedVersions: '!/^0\\.37\\.2$/',
+    },
     {
       // TrueCharts releases from these versions on require Kubernetes 1.33+ (Chart.yaml kubeVersion); lift once the cluster runs it.
       matchPackageNames: [
