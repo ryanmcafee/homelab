@@ -5504,7 +5504,7 @@ spec:
       valuesObject:
         namespace: observability
         database: otel
-        image: clickhouse/clickhouse-server:26.11.6.4
+        image: clickhouse/clickhouse-server:26.11.7.10
         networkNames: homelab=198.51.100.0/25,lan=198.51.100.128/25
         resources:
           limits:
