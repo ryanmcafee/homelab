@@ -1203,7 +1203,7 @@ argo-workflows:
   chart:
     name: argo-workflows
     repo: https://argoproj.github.io/argo-helm
-    version: "2.0.19"
+    version: "2.0.20"
 
   server:
     # `server` serves the UI and API with full controller privileges and no
