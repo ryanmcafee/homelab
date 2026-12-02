@@ -1166,7 +1166,7 @@ intel-device-plugins-operator:
   chart:
     name: intel-device-plugins-operator
     repo: https://intel.github.io/helm-charts
-    version: "0.37.2"
+    version: "0.37.3"
 
   resources:
     requests:
