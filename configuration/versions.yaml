@@ -100,7 +100,7 @@ charts:
   openclaw-operator: "0.40.0"
   # One key for base, istiod, cni and ztunnel: the four Istio charts must run the same release.
   # renovate: datasource=helm depName=istiod registryUrl=https://blob.istio.io/istio-release/charts
-  istio: "1.32.0"
+  istio: "1.32.1"
   # Gateway API CRDs for Istio waypoints (config/crd/standard of this tag).
   # renovate: datasource=github-releases depName=kubernetes-sigs/gateway-api
   gateway-api: "v1.7.0"
