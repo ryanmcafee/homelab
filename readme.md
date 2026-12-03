@@ -44,7 +44,7 @@ syncs the Applications that do not require real hardware, so its count is smalle
 the production total below.
 
 ```bash
-task localdev:up        # Kind → ArgoCD → 71 Applications synced from your working tree
+task localdev:up        # Kind → ArgoCD → 72 Applications synced from your working tree
 task localdev:report    # Show health and differences from main
 task localdev:down      # Delete the cluster; keep the registry caches
 ```
@@ -91,7 +91,7 @@ Setup asks for confirmation at each phase. Without the production environment fl
 
 ## What's running
 
-The lab has 42 addons and 19 applications, with 101 ArgoCD Applications in all.
+The lab has 42 addons and 19 applications, with 102 ArgoCD Applications in all.
 A few examples:
 
 - **Media:** Plex, Sonarr, Radarr, Prowlarr, NZBGet, Tautulli, LazyLibrarian, and FlareSolverr.
