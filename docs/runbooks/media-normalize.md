@@ -26,8 +26,10 @@ dependencies beyond ffmpeg/ffprobe that have the ac3 encoder; tests in
    used, and re-runs land on the same names. Text tracks also stay embedded. When a file is remuxed
    and has no image subtitles, its sidecars come from the same ffmpeg pass, so the file is read once.
 4. **Image subtitles.** Playback must use an external `.srt`: PGS, VobSub and DVB subtitles make
-   Plex transcode. A file is remuxed without an image track once a sidecar of that track's
-   language exists (`eng`, `en` and Bazarr's `.en.hi.srt` all match; an untagged track matches any
+   Plex transcode. Only English and untagged tracks are handled (`SUBTITLE_LANGUAGES`, default
+   `eng,und`): sidecars are extracted for them alone, and other-language text and image tracks stay
+   embedded, unflagged and not pending. A file is remuxed without an English or untagged image track
+   once a sidecar of that track's language exists (`eng`, `en` and Bazarr's `.en.hi.srt` all match; an untagged track matches any
    sidecar). Without one the track stays, the file is logged with `imageSubtitles.pending` and is
    not recorded in the state file, so a later run (after Bazarr fetches a subtitle) strips it. Text
    sidecars are extracted first, in their own pass, so a file whose own text track replaces its
@@ -75,7 +77,7 @@ stripped or strippable) and pending (waiting for a sidecar).
 | `MIN_AGE_MINUTES` / `--min-age-minutes` | 60 | Skip recently modified files |
 | `STATE_FILE` | unset | JSONL of finished files (path, size, mtime): a re-run skips them |
 | `EXCLUDE` | unset | Comma-separated path substrings to skip |
-| `SUBTITLE_LANGUAGES` | all | Comma-separated sidecar languages as tagged (`eng,und`) |
+| `SUBTITLE_LANGUAGES` | `eng,und` | Sidecar and image-strip languages (ISO 639-1 or -2); `all` for every language |
 | `FFMPEG`, `FFPROBE`, `FFMPEG_LIBRARY_PATH` | PATH | Binaries; with a library path both run through its `ld-linux-x86-64.so.2` |
 | `PLEX_URL`, `PLEX_TOKEN` | unset | Session check and folder refresh |
 | `ARR_APP`, `ARR_URL`, `ARR_API_KEY` | unset | Queue check and rescan (`CONFIG_XML` for the key) |
@@ -97,3 +99,18 @@ imported file in `QUEUE_DIR` and starts a detached `--drain` that processes the 
 | `locked` | Another run holds `.<name>.remux.tmp.<ext>`; stale after `LOCK_STALE_MINUTES` |
 | `closed caption extraction failed` | Captions are skipped for that file; audio and text subtitles still run |
 | `no free sidecar name` | 20 different sidecars already exist for one language |
+
+## Known library problems (dry run of 2026-12-03)
+
+These need a new download; the script leaves them untouched and counts them as failed:
+
+- ffprobe cannot read 33 files: 29 NOVA episodes in `/tv/NOVA` (mp4 without a moov atom:
+  S01E07, S01E08, S02E01, S03E01, S03E04, S04E14, S05E01, S05E05, S05E07, S05E11, S06E02, S06E07, S06E09, S07E01, S07E02, S07E04, S07E07, S07E09, S07E11, S08E07, S08E08, S08E09, S09E01, S09E02, S09E09, S10E02, S10E04, S10E07, S10E08), and `/movies/13 Hours The Secret Soldiers of Benghazi (2016)/...mkv`,
+  `/movies/Dora and the Lost City of Gold (2019)/Dora and the Lost City of Gold 2019.mp4`,
+  `/movies/Money Monster (2016)/Money Monster (2016).avi` and `/movies/Whiplash (2014)/Whiplash (2014).avi`.
+- `/movies/Ant Man (2015)/Ant-Man (2015).mkv` is truncated at 3462.8 s of 7026.6 s. ffprobe reads its
+  header, so only the remux verification catches it (`verification failed: duration ...`); the
+  backfill reports any other truncated file the same way.
+- Only 484 of the 1003 movie folders are Radarr movies. The others get no Radarr rescan (logged as
+  `not managed by radarr`), no upgrades and no Bazarr subtitles, which follow Radarr's list; Plex
+  still sees them. Importing them into Radarr (Library Import) fixes that.

@@ -25,10 +25,12 @@
  *    sidecar with the same text under any `<base>.*.srt` name (Sonarr/Radarr/
  *    Bazarr extras) counts as present; a different one is never overwritten:
  *    the next free `<base>.<n>.<lang>...srt` is used.
- * 4. Playback uses the sidecars: an image subtitle track (PGS, VobSub, DVB) is
- *    removed once a sidecar of its language exists (ISO 639-1 and 639-2 match),
- *    else kept and reported pending for a later run; every kept subtitle loses
- *    its default and forced flags (mp4/mov keep the one default they force).
+ * 4. Playback uses the sidecars: an image subtitle track (PGS, VobSub, DVB) in a
+ *    SUBTITLE_LANGUAGES language is removed once a sidecar of that language
+ *    exists (ISO 639-1 and 639-2 match; an untagged track takes any of them),
+ *    else kept and reported pending for a later run; image tracks in other
+ *    languages stay. Every kept subtitle loses its default and forced flags
+ *    (mp4/mov keep the one default they force).
  * 5. Skips files modified within MIN_AGE_MINUTES, files Plex is playing and
  *    files under a series/movie in the Sonarr/Radarr queue; refreshes the Plex
  *    folder and rescans the series/movie after a change.
@@ -47,7 +49,7 @@
  *   MIN_AGE_MINUTES         skip files modified more recently (default 60)
  *   LOCK_STALE_MINUTES      an older temp file is a dead run's (default 360)
  *   EXCLUDE                 comma-separated path substrings to skip
- *   SUBTITLE_LANGUAGES      comma-separated sidecar languages as tagged (eng,und); default all
+ *   SUBTITLE_LANGUAGES      sidecar languages (ISO 639-1 or -2); default eng,und; all for every language
  *   STATE_FILE              JSONL of processed files (path, size, mtime); resumes a walk
  *   FFMPEG, FFPROBE         binaries (default ffmpeg, ffprobe on PATH)
  *   FFMPEG_LIBRARY_PATH     run both through <dir>/ld-linux-x86-64.so.2 with this library path
@@ -185,6 +187,8 @@ const ISO_639_1: Record<string, string> = {
   tgl: "tl",
 };
 
+const DEFAULT_SUBTITLE_LANGUAGES = "eng,und";
+
 const SIDECAR_FLAGS = new Set(["sdh", "cc", "forced", "default"]);
 
 const SURROUND_BITRATE = "640k";
@@ -250,6 +254,7 @@ export interface ImageSubtitleState {
   tracks: number;
   stripped: number;
   pending: number;
+  kept: number;
 }
 
 export interface FileResult {
@@ -473,6 +478,7 @@ export interface SubtitleTrackPlan {
   keep: number[];
   strip: number[];
   pending: string[];
+  kept: number;
   clearFlags: boolean;
   imageTracks: number;
   stickyDefault: boolean;
@@ -482,11 +488,16 @@ export function planSubtitleTracks(
   probe: Probe,
   external: Set<string>,
   container: Container = "matroska",
+  languages: string[] = [],
 ): SubtitleTrackPlan {
+  const wanted = (language: string) =>
+    languages.length === 0 || languages.includes(language);
+  const covering = new Set([...external].filter(wanted));
   const plan: SubtitleTrackPlan = {
     keep: [],
     strip: [],
     pending: [],
+    kept: 0,
     clearFlags: false,
     imageTracks: 0,
     stickyDefault: container === "mp4" || container === "mov",
@@ -496,12 +507,12 @@ export function planSubtitleTracks(
       plan.imageTracks++;
       const language = languageKey(s.language);
       const replaced =
-        language === "und" ? external.size > 0 : external.has(language);
-      if (replaced) {
+        language === "und" ? covering.size > 0 : covering.has(language);
+      if (!wanted(language)) plan.kept++;
+      else if (replaced) {
         plan.strip.push(index);
         return;
-      }
-      plan.pending.push(language);
+      } else plan.pending.push(language);
     }
     plan.keep.push(index);
     if (flagged(s, plan.stickyDefault)) plan.clearFlags = true;
@@ -554,7 +565,7 @@ export function planSubtitles(
   }
   return languages.length === 0
     ? jobs
-    : jobs.filter((job) => languages.includes(job.language));
+    : jobs.filter((job) => languages.includes(languageKey(job.language)));
 }
 
 export function sidecarPath(
@@ -831,6 +842,14 @@ const positive = (
   return parsed;
 };
 
+export function subtitleLanguages(value: string | undefined): string[] {
+  const listed = (value ?? DEFAULT_SUBTITLE_LANGUAGES)
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return listed.includes("all") ? [] : [...new Set(listed.map(languageKey))];
+}
+
 export function readRunConfig(
   argv: string[],
   env: Record<string, string | undefined>,
@@ -878,10 +897,7 @@ export function readRunConfig(
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean),
-    subtitleLanguages: (env.SUBTITLE_LANGUAGES ?? "")
-      .split(",")
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean),
+    subtitleLanguages: subtitleLanguages(env.SUBTITLE_LANGUAGES),
     stateFile: env.STATE_FILE ?? "",
     ffmpeg: env.FFMPEG || "ffmpeg",
     ffprobe: env.FFPROBE || "ffprobe",
@@ -1211,6 +1227,7 @@ const imageState = (plan: SubtitleTrackPlan): ImageSubtitleState | undefined =>
         tracks: plan.imageTracks,
         stripped: plan.strip.length,
         pending: plan.pending.length,
+        kept: plan.kept,
       }
     : undefined;
 
@@ -1272,7 +1289,12 @@ export async function processFile(
       for (const job of jobs) external.add(languageKey(job.language));
       const plan = {
         audio,
-        subtitles: planSubtitleTracks(probe, external, container),
+        subtitles: planSubtitleTracks(
+          probe,
+          external,
+          container,
+          config.subtitleLanguages,
+        ),
       };
       const image = imageState(plan.subtitles);
       const fields = { ...(image ? { imageSubtitles: image } : {}) };
@@ -1307,6 +1329,7 @@ export async function processFile(
         probe,
         await sidecarLanguages(media),
         container,
+        config.subtitleLanguages,
       ),
     };
     const remuxing = needsRemux(plan);
@@ -1388,6 +1411,7 @@ export interface Summary {
   imageSubtitleFiles: number;
   imageSubtitleFilesReplaced: number;
   imageSubtitleFilesPending: number;
+  imageSubtitleFilesOtherLanguages: number;
 }
 
 const bump = (counts: Record<string, number>, key: string) => {
@@ -1405,6 +1429,7 @@ export function summarize(results: FileResult[]): Summary {
     imageSubtitleFiles: 0,
     imageSubtitleFilesReplaced: 0,
     imageSubtitleFilesPending: 0,
+    imageSubtitleFilesOtherLanguages: 0,
   };
   for (const r of results) {
     bump(summary.byStatus, r.status);
@@ -1418,8 +1443,10 @@ export function summarize(results: FileResult[]): Summary {
     }
     if (r.imageSubtitles) {
       summary.imageSubtitleFiles++;
-      if (r.imageSubtitles.pending > 0) summary.imageSubtitleFilesPending++;
-      else summary.imageSubtitleFilesReplaced++;
+      const { pending, stripped } = r.imageSubtitles;
+      if (pending > 0) summary.imageSubtitleFilesPending++;
+      else if (stripped > 0) summary.imageSubtitleFilesReplaced++;
+      else summary.imageSubtitleFilesOtherLanguages++;
     }
   }
   return summary;

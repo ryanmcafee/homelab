@@ -27,6 +27,7 @@ import {
   planSubtitleTracks,
   type RemuxPlan,
   sidecarLanguage,
+  subtitleLanguages,
   buildRemuxArgs,
   containerFor,
   type FileResult,
@@ -290,7 +291,9 @@ test("planSubtitles keeps only the listed languages when given", () => {
     stream({ type: "subtitle", codec: "subrip", language: "" }),
   ]);
   assertEquals(
-    planSubtitles(probe, ["eng", "und"]).map((job) => job.language),
+    planSubtitles(probe, subtitleLanguages("eng,und")).map(
+      (job) => job.language,
+    ),
     ["eng", "und", "eng"],
   );
   assertEquals(planSubtitles(probe).length, 4);
@@ -582,6 +585,7 @@ test("planSubtitleTracks strips image tracks with a sidecar and keeps the rest p
     keep: [1, 2],
     strip: [0],
     pending: ["fr"],
+    kept: 0,
     clearFlags: true,
     imageTracks: 2,
     stickyDefault: false,
@@ -590,6 +594,35 @@ test("planSubtitleTracks strips image tracks with a sidecar and keeps the rest p
     planSubtitleTracks(imageSubs(), new Set(["en", "fr"])).strip,
     [0, 1],
   );
+});
+
+test("subtitleLanguages defaults to eng,und and accepts all", () => {
+  assertEquals(subtitleLanguages(undefined), ["en", "und"]);
+  assertEquals(subtitleLanguages("eng, FRE,fr"), ["en", "fr"]);
+  assertEquals(subtitleLanguages("all"), []);
+});
+
+test("planSubtitleTracks strips only wanted-language image tracks a wanted sidecar covers", () => {
+  const probe = probeOf([
+    video(),
+    stream({ type: "subtitle", codec: "hdmv_pgs_subtitle", language: "eng" }),
+    stream({ type: "subtitle", codec: "hdmv_pgs_subtitle", language: "spa" }),
+    stream({ type: "subtitle", codec: "hdmv_pgs_subtitle", language: "" }),
+  ]);
+  const wanted = ["en", "und"];
+  const french = planSubtitleTracks(probe, new Set(["fr"]), "matroska", wanted);
+  assertEquals(french.strip, []);
+  assertEquals(french.pending, ["en", "und"]);
+  assertEquals(french.kept, 1);
+  const english = planSubtitleTracks(
+    probe,
+    new Set(["en", "es"]),
+    "matroska",
+    wanted,
+  );
+  assertEquals(english.strip, [0, 2]);
+  assertEquals(english.keep, [1]);
+  assertEquals(english.pending, []);
 });
 
 test("planSubtitleTracks leaves the default flag alone where mp4 forces one", () => {
@@ -786,31 +819,38 @@ test("summarize counts by status, codec and skip reason", () => {
       path: "e",
       status: "unchanged",
       sidecars: [],
-      imageSubtitles: { tracks: 1, stripped: 0, pending: 1 },
+      imageSubtitles: { tracks: 1, stripped: 0, pending: 1, kept: 0 },
     },
     {
       path: "f",
       status: "remuxed",
       sidecars: [],
-      imageSubtitles: { tracks: 2, stripped: 2, pending: 0 },
+      imageSubtitles: { tracks: 2, stripped: 2, pending: 0, kept: 0 },
+    },
+    {
+      path: "g",
+      status: "unchanged",
+      sidecars: [],
+      imageSubtitles: { tracks: 1, stripped: 0, pending: 0, kept: 1 },
     },
   ];
   const summary = summarize(results);
-  assertEquals(summary.files, 6);
+  assertEquals(summary.files, 7);
   assertEquals(summary.byStatus, {
     remuxed: 2,
     planned: 1,
     skipped: 1,
     failed: 1,
-    unchanged: 1,
+    unchanged: 2,
   });
   assertEquals(summary.remuxBySourceCodec, { dts: 2 });
   assertEquals(summary.skipReasons, { "recently-modified": 1 });
   assertEquals(summary.sidecars, 1);
   assertEquals(summary.addedBytes, 15);
-  assertEquals(summary.imageSubtitleFiles, 2);
+  assertEquals(summary.imageSubtitleFiles, 3);
   assertEquals(summary.imageSubtitleFilesReplaced, 1);
   assertEquals(summary.imageSubtitleFilesPending, 1);
+  assertEquals(summary.imageSubtitleFilesOtherLanguages, 1);
 });
 
 const dirs: string[] = [];
@@ -1115,7 +1155,12 @@ test("processFile extracts text first, then strips the image track it replaces",
   assertEquals(calls.length, 2);
   assertEquals(calls[0].includes(lock), false);
   assertEquals(calls[1].includes("0:s:0"), false);
-  assertEquals(result.imageSubtitles, { tracks: 2, stripped: 1, pending: 1 });
+  assertEquals(result.imageSubtitles, {
+    tracks: 2,
+    stripped: 1,
+    pending: 0,
+    kept: 1,
+  });
   assertEquals(readdirSync(dir).sort(), ["movie.eng.srt", "movie.mkv"]);
 });
 
@@ -1144,7 +1189,12 @@ test("processFile leaves a pending file alone once its flags are clear", async (
     }),
   );
   assertEquals(result.status, "unchanged", result.reason);
-  assertEquals(result.imageSubtitles, { tracks: 1, stripped: 0, pending: 1 });
+  assertEquals(result.imageSubtitles, {
+    tracks: 1,
+    stripped: 0,
+    pending: 1,
+    kept: 0,
+  });
   assertEquals(recorded, []);
 });
 
