@@ -2750,6 +2750,7 @@ spec:
             name: envoy-internal
             namespace: envoy-gateway-system
             sectionName: https
+        hostNetwork: true
         dnsPolicy: "None"
         dnsConfig:
           nameservers:

@@ -175,6 +175,14 @@ spec:
 Plex is the only external route (`oauth2-proxy` also targets `envoy-external` but is
 disabled everywhere). Adding a route for a new app: [runbooks/envoy-gateway.md](./runbooks/envoy-gateway.md#add-a-route-for-a-new-app).
 
+Plex runs with `hostNetwork: true`. It classifies clients by the TCP source address and ignores
+`X-Forwarded-For`, and it publishes only its interface addresses to plex.tv as `local`
+connections. On the pod network that address is unreachable from the LAN, so LAN clients fall
+back to a remote connection and stream at remote quality. On the host network Plex publishes the
+GPU node's IP, LAN clients connect to it directly and Plex sees their real address. The
+LoadBalancer Service, HTTPRoute and `plex-direct` TLSRoute keep serving remote access with the
+node IP as their endpoint. Cilium network policies do not apply to host-network pods.
+
 ### Timeouts
 
 `ClientTrafficPolicy` sets a 600 s idle timeout on client connections and `BackendTrafficPolicy`
