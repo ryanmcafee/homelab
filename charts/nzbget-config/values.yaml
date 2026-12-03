@@ -6,3 +6,9 @@ volumes: []
 # never commit a real portal here.
 iscsi:
   portal: ""
+
+# NZBGet extension MediaNormalize (docs/runbooks/media-normalize.md); the
+# nzbget release mounts this ConfigMap and bundles Bun and ffmpeg next to it.
+mediaNormalize:
+  enabled: true
+  configMapName: nzbget-media-normalize

@@ -32,8 +32,10 @@ import {
   containerFor,
   type FileResult,
   hookTarget,
+  loaderIn,
   main,
   normalizeLanguage,
+  parseLdd,
   parseProbe,
   planAudio,
   planSubtitles,
@@ -780,6 +782,59 @@ test("hookTarget reads Sonarr, Radarr and NZBGet environments", () => {
   assertEquals(hookTarget({}), null);
 });
 
+test("hookTarget limits NZBGet to the configured categories", () => {
+  const download = {
+    NZBPP_DIRECTORY: "/downloads/completed/tv/x",
+    NZBPP_TOTALSTATUS: "SUCCESS",
+    MEDIA_NORMALIZE_CATEGORIES: "movies, tv",
+  };
+  assertEquals(hookTarget({ ...download, NZBPP_CATEGORY: "tv" }), {
+    kind: "nzbget",
+    directory: "/downloads/completed/tv/x",
+  });
+  assertEquals(hookTarget({ ...download, NZBPP_CATEGORY: "books" }), {
+    kind: "ignored",
+    event: "nzbget category books",
+  });
+  assertEquals(
+    hookTarget({
+      ...download,
+      NZBPP_CATEGORY: "books",
+      NZBPO_CATEGORIES: "books",
+    }),
+    { kind: "nzbget", directory: "/downloads/completed/tv/x" },
+  );
+});
+
+test("parseLdd lists linked libraries and the loader, skipping the vdso", () => {
+  const output = [
+    "\tlinux-vdso.so.1 (0x00007ffd)",
+    "\tlibm.so.6 => /usr/lib/x86_64-linux-gnu/libm.so.6 (0x00007f01)",
+    "\tlibx264.so.165 => /usr/local/lib/libx264.so.165 (0x00007f02)",
+    "\t/lib64/ld-linux-x86-64.so.2 (0x00007f03)",
+  ].join("\n");
+  assertEquals(parseLdd(output), {
+    libraries: [
+      { name: "libm.so.6", path: "/usr/lib/x86_64-linux-gnu/libm.so.6" },
+      { name: "libx264.so.165", path: "/usr/local/lib/libx264.so.165" },
+    ],
+    loader: "/lib64/ld-linux-x86-64.so.2",
+  });
+  assertEquals(
+    parseLdd("\t/lib/ld-linux-aarch64.so.1 (0x0000ffff)").loader,
+    "/lib/ld-linux-aarch64.so.1",
+  );
+});
+
+test("loaderIn finds the x86-64 or aarch64 loader in a bundle", () => {
+  assertEquals(
+    loaderIn(["libm.so.6", "ld-linux-x86-64.so.2"]),
+    "ld-linux-x86-64.so.2",
+  );
+  assertEquals(loaderIn(["ld-linux-aarch64.so.1"]), "ld-linux-aarch64.so.1");
+  assertEquals(loaderIn(["libc.so.6"]), null);
+});
+
 test("readRunConfig reads flags over environment with safe defaults", () => {
   const config = readRunConfig(["--dry-run", "--concurrency", "3", "/tv"], {
     MIN_AGE_MINUTES: "15",
@@ -1235,13 +1290,14 @@ test("main --help prints usage", async () => {
   assertEquals(await main(["--help"], {}), 0);
 });
 
-test("the Sonarr and Radarr chart copies are identical", () => {
+test("the Sonarr, Radarr and NZBGet chart copies are identical", () => {
   const read = (chart: string) =>
     readFileSync(
       new URL(`../charts/${chart}/files/media-normalize.ts`, import.meta.url),
       "utf8",
     );
   assertEquals(read("radarr-config"), read("sonarr-config"));
+  assertEquals(read("nzbget-config"), read("sonarr-config"));
 });
 
 const hasAc3Encoder = (() => {

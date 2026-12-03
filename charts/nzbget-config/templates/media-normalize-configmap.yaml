@@ -1,0 +1,17 @@
+{{- if .Values.mediaNormalize.enabled }}
+---
+# NZBGet post-processing extension (files/media-normalize.ts), mounted at ScriptDir/MediaNormalize.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.mediaNormalize.configMapName }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: nzbget
+    app.kubernetes.io/component: media-normalize
+data:
+  manifest.json: |-
+    {{- .Files.Get "files/manifest.json" | nindent 4 }}
+  media-normalize.ts: |-
+    {{- .Files.Get "files/media-normalize.ts" | nindent 4 }}
+{{- end }}
