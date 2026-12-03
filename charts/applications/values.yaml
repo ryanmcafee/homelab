@@ -246,6 +246,9 @@ plex:
     PLEX_GID: "100"
     CHANGE_CONFIG_DIR_OWNERSHIP: "false"
 
+  # Plex only marks its interface address as a local connection, so it needs a LAN-reachable node IP.
+  hostNetwork: true
+
   # DNS configuration - custom resolvers with cluster DNS fallback
   dnsPolicy: "None"
   dnsConfig:
