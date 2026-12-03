@@ -1311,12 +1311,12 @@ export class Arr {
     return folders;
   }
 
-  async rescan(path: string, knownId = 0): Promise<void> {
+  async rescan(path: string, knownId = 0): Promise<boolean> {
     const id =
       knownId ||
       (await this.library()).find((item) => under(path, item.path))?.id ||
       0;
-    if (!id) throw new Error(`no ${this.app} item contains ${path}`);
+    if (!id) return false;
     const body =
       this.app === "sonarr"
         ? { name: "RescanSeries", seriesId: id }
@@ -1325,6 +1325,7 @@ export class Arr {
       method: "POST",
       body: JSON.stringify(body),
     });
+    return true;
   }
 }
 
@@ -1416,8 +1417,23 @@ function buildContext(
       return null;
     },
     async afterChange(path) {
-      await plex?.refresh(path);
-      await arr?.rescan(path, options.arrId ?? 0);
+      const step = async (name: string, action: () => Promise<unknown>) => {
+        try {
+          return await action();
+        } catch (error) {
+          log("warn", `${name} failed`, { path, error: errorMessage(error) });
+          return null;
+        }
+      };
+      if (plex) await step("Plex refresh", () => plex.refresh(path));
+      if (arr) {
+        const found = await step(`${arr.app} rescan`, () =>
+          arr.rescan(path, options.arrId ?? 0),
+        );
+        if (found === false) {
+          log("info", `not managed by ${arr.app}, no rescan`, { path });
+        }
+      }
     },
   };
 }
