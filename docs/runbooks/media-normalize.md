@@ -160,7 +160,8 @@ kubectl -n media logs deploy/nzbget | rg 'Media Normalize'            # per-down
 
 ## Sonarr/Radarr hook
 
-Sonarr and Radarr can run the same script as a Custom Script on import and upgrade, which catches files that bypassed NZBGet (manual imports, other clients, upgrades).
+Sonarr and Radarr run the same script as a Custom Script connection `Media Normalize` on import
+and upgrade, which catches files that bypassed NZBGet (manual imports, other clients, upgrades).
 Their releases mount `<app>-media-normalize` (the backfill's ConfigMap, mode 0755) at
 `/media-normalize`, put Bun on `PATH` from the same `install-bun`/`install-ffmpeg` init containers as
 NZBGet, and mount the `plex` Secret's `plex-token` at `/plex` (all optional, so previews and localdev
@@ -169,6 +170,13 @@ detached `--drain` that processes the queue one file at a time, so an import nev
 remux; output goes to `/config/logs/media-normalize.log`. Entries left by a restart are drained by
 the next import, and the backfill covers anything else.
 
+The CronJobs `media/<app>-media-hooks` (hourly at :23, `files/arr-media-hooks.ts`, `mediaHooks` in
+the config chart values) keep the app wired: Import Extra Files on with `srt`, so the sidecars
+NZBGet writes are imported, and the connection created or corrected. Saving the connection makes
+the app run the script once with eventtype `Test`, so a run before the app's pod mounts the script
+fails; the next hourly run succeeds.
+
 ```bash
 kubectl -n media exec deploy/sonarr -c sonarr -- tail -f /config/logs/media-normalize.log
+kubectl -n media create job --from=cronjob/sonarr-media-hooks sonarr-media-hooks-now
 ```
