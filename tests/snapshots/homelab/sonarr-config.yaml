@@ -1577,6 +1577,1684 @@ data:
     
 
 ---
+# Source: sonarr-config/templates/media-normalize-cronjob.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sonarr-media-normalize
+  namespace: media
+  labels:
+    app.kubernetes.io/part-of: sonarr
+    app.kubernetes.io/component: media-normalize
+data:
+  media-normalize.ts: |-
+    #!/usr/bin/env bun
+    /**
+     * media-normalize.ts
+     *
+     * Makes every movie and episode direct-play on clients that cannot pass DTS
+     * or TrueHD through (docs/runbooks/media-normalize.md). Runs from a ConfigMap
+     * with no dependencies beyond Bun and an ffmpeg/ffprobe that has the ac3
+     * encoder; the chart copies are identical.
+     *
+     * Per file:
+     * 1. Audio: when the default (else first) audio track is not ac3, encodes the
+     *    best same-language, non-commentary track to AC3 (5.1 at 640k from 6+
+     *    channels, else stereo at 256k; an AC3 source is copied) and remuxes it in as the first, default
+     *    audio track. Every original track follows, no longer default; video,
+     *    subtitles, attachments, chapters and metadata are copied. The container
+     *    and file name never change (mkv, mp4/m4v/mov, avi, ts); others are skipped.
+     * 2. Safety: the remux goes to a hidden `.<name>.remux.tmp.<ext>` in the same
+     *    directory (also the per-file lock), is verified with ffprobe (duration
+     *    within 0.5 s, identical video, audio count +1 with a default ac3 first,
+     *    same subtitles and attachments, no shrink) and renamed over the original
+     *    with its mode, only if the original did not change meanwhile.
+     * 3. Subtitles: text subtitles (subrip, ass/ssa, mov_text, webvtt) and EIA-608
+     *    closed captions become `<base>.<lang>[.forced][.sdh].srt` sidecars; an
+     *    existing different sidecar is never overwritten: the next free
+     *    `<base>.<n>.<lang>...srt` is used, and an identical one is left alone.
+     *    Image subtitles (PGS, VobSub) stay embedded only.
+     * 4. Skips files modified within MIN_AGE_MINUTES, files Plex is playing and
+     *    files under a series/movie in the Sonarr/Radarr queue; refreshes the Plex
+     *    folder and rescans the series/movie after a change.
+     *
+     * Modes:
+     *   bun media-normalize.ts [--dry-run] PATH...   walk PATHs (backfill)
+     *   NZBGet post-processing (NZBPP_DIRECTORY)    normalize the download in place
+     *   Sonarr/Radarr Custom Script (*_eventtype)   queue the imported file and
+     *                                               start a detached --drain
+     *   bun media-normalize.ts --drain               process QUEUE_DIR serially
+     *
+     * Environment (flags override):
+     *   DRY_RUN                 true: plan and report only (--dry-run)
+     *   CONCURRENCY             files processed at once (default 2; --concurrency)
+     *   MIN_AGE_MINUTES         skip files modified more recently (default 60)
+     *   LOCK_STALE_MINUTES      an older temp file is a dead run's (default 360)
+     *   EXCLUDE                 comma-separated path substrings to skip
+     *   SUBTITLE_LANGUAGES      comma-separated sidecar languages as tagged (eng,und); default all
+     *   STATE_FILE              JSONL of processed files (path, size, mtime); resumes a walk
+     *   FFMPEG, FFPROBE         binaries (default ffmpeg, ffprobe on PATH)
+     *   FFMPEG_LIBRARY_PATH     run both through <dir>/ld-linux-x86-64.so.2 with this library path
+     *   FFMPEG_TIMEOUT_MINUTES  per ffmpeg run (default 240)
+     *   PLEX_URL, PLEX_TOKEN    Plex sessions and folder refresh (optional)
+     *   ARR_APP, ARR_URL        sonarr | radarr and its URL (optional; hooks default to localhost)
+     *   ARR_API_KEY             else <ApiKey> from CONFIG_XML (default /config/config.xml)
+     *   QUEUE_DIR               hook queue (default /config/media-normalize/queue)
+     *   LOG_FILE                --drain output (default /config/logs/media-normalize.log)
+     *   LOG_FORMAT              json | nzbget (default json; nzbget mode forces nzbget)
+     */
+    
+    import { spawn } from "node:child_process";
+    import { createHash } from "node:crypto";
+    import { closeSync, openSync, readFileSync } from "node:fs";
+    import {
+      appendFile,
+      chmod,
+      chown,
+      mkdir,
+      mkdtemp,
+      open,
+      readdir,
+      readFile,
+      rename,
+      rm,
+      stat,
+      symlink,
+      unlink,
+      writeFile,
+    } from "node:fs/promises";
+    import { tmpdir } from "node:os";
+    import { basename, dirname, extname, join } from "node:path";
+    
+    export type Container = "matroska" | "mp4" | "mov" | "avi" | "mpegts";
+    
+    const CONTAINERS: Record<string, Container> = {
+      ".mkv": "matroska",
+      ".mp4": "mp4",
+      ".m4v": "mp4",
+      ".mov": "mov",
+      ".avi": "avi",
+      ".ts": "mpegts",
+    };
+    
+    const UNSUPPORTED_VIDEO = [
+      ".webm",
+      ".wmv",
+      ".m2ts",
+      ".mpg",
+      ".mpeg",
+      ".flv",
+      ".vob",
+      ".iso",
+    ];
+    
+    const TEXT_SUBTITLE_CODECS = new Set([
+      "subrip",
+      "srt",
+      "ass",
+      "ssa",
+      "mov_text",
+      "webvtt",
+      "text",
+    ]);
+    
+    const SURROUND_BITRATE = "640k";
+    const STEREO_BITRATE = "256k";
+    const DURATION_TOLERANCE_SECONDS = 0.5;
+    const MIN_SIZE_RATIO = 0.98;
+    const MAX_SIDECAR_ORDINAL = 20;
+    
+    export interface Stream {
+      index: number;
+      type: string;
+      codec: string;
+      profile: string;
+      channels: number;
+      language: string;
+      title: string;
+      tags: Record<string, string>;
+      isDefault: boolean;
+      forced: boolean;
+      hearingImpaired: boolean;
+      comment: boolean;
+      visualImpaired: boolean;
+      attachedPic: boolean;
+      closedCaptions: boolean;
+      width: number;
+      height: number;
+      frames: number | null;
+    }
+    
+    export interface Probe {
+      formatName: string;
+      durationSeconds: number | null;
+      sizeBytes: number;
+      streams: Stream[];
+    }
+    
+    export type AudioPlan =
+      | { action: "none"; reason: string }
+      | {
+          action: "add-ac3";
+          sourceAudioIndex: number;
+          sourceCodec: string;
+          encode: boolean;
+          channels: number;
+          bitrate: string;
+          language: string;
+          title: string;
+        };
+    
+    export type SubtitleJob =
+      | {
+          kind: "stream";
+          subtitleIndex: number;
+          codec: string;
+          language: string;
+          forced: boolean;
+          sdh: boolean;
+        }
+      | { kind: "cc"; language: string; forced: boolean; sdh: boolean };
+    
+    export interface FileResult {
+      path: string;
+      status: "remuxed" | "unchanged" | "planned" | "skipped" | "failed";
+      reason?: string;
+      sourceCodec?: string;
+      sidecars: string[];
+      addedBytes?: number;
+    }
+    
+    export interface Tools {
+      probe(path: string): Promise<Probe>;
+      ffmpeg(args: string[], timeoutMs?: number): Promise<void>;
+    }
+    
+    export interface StateStore {
+      seen(path: string, size: number, mtimeMs: number): boolean;
+      record(path: string, size: number, mtimeMs: number): Promise<void>;
+    }
+    
+    export type LogLevel = "info" | "warn" | "error";
+    export type Logger = (
+      level: LogLevel,
+      msg: string,
+      fields?: Record<string, unknown>,
+    ) => void;
+    
+    export interface RunConfig {
+      dryRun: boolean;
+      concurrency: number;
+      minAgeMinutes: number;
+      lockStaleMinutes: number;
+      exclude: string[];
+      subtitleLanguages: string[];
+      paths: string[];
+      drain: boolean;
+      stateFile: string;
+      ffmpeg: string;
+      ffprobe: string;
+      ffmpegLibraryPath: string;
+      ffmpegTimeoutMinutes: number;
+      plexUrl: string;
+      plexToken: string;
+      arrApp: string;
+      arrUrl: string;
+      arrApiKey: string;
+      configXml: string;
+      queueDir: string;
+      logFile: string;
+      logFormat: "json" | "nzbget";
+    }
+    
+    export interface RunContext {
+      config: RunConfig;
+      tools: Tools;
+      log: Logger;
+      isBusy(path: string): Promise<string | null>;
+      afterChange(path: string, result: FileResult): Promise<void>;
+      state: StateStore | null;
+    }
+    
+    const isRecord = (value: unknown): value is Record<string, unknown> =>
+      typeof value === "object" && value !== null && !Array.isArray(value);
+    
+    const text = (value: unknown): string =>
+      typeof value === "string"
+        ? value
+        : typeof value === "number"
+          ? `${value}`
+          : "";
+    
+    const numberOr = <T>(value: unknown, fallback: T): number | T => {
+      const parsed =
+        typeof value === "number" ? value : Number.parseFloat(text(value));
+      return Number.isFinite(parsed) ? parsed : fallback;
+    };
+    
+    const flag = (record: Record<string, unknown>, key: string): boolean =>
+      numberOr(record[key], 0) === 1;
+    
+    const errorMessage = (error: unknown): string =>
+      error instanceof Error ? error.message : String(error);
+    
+    function parseTags(value: unknown): Record<string, string> {
+      const tags: Record<string, string> = {};
+      if (!isRecord(value)) return tags;
+      for (const [key, raw] of Object.entries(value)) tags[key] = text(raw);
+      return tags;
+    }
+    
+    function tagValue(tags: Record<string, string>, name: string): string {
+      const key = Object.keys(tags).find((k) => k.toLowerCase() === name);
+      return key === undefined ? "" : tags[key];
+    }
+    
+    function parseStream(raw: unknown): Stream {
+      if (!isRecord(raw)) throw new Error("ffprobe stream is not an object");
+      const tags = parseTags(raw.tags);
+      const disposition = isRecord(raw.disposition) ? raw.disposition : {};
+      const frames = numberOr(raw.nb_frames, null);
+      return {
+        index: numberOr(raw.index, 0),
+        type: text(raw.codec_type),
+        codec: text(raw.codec_name),
+        profile: text(raw.profile),
+        channels: numberOr(raw.channels, 0),
+        language: tagValue(tags, "language"),
+        title: tagValue(tags, "title"),
+        tags,
+        isDefault: flag(disposition, "default"),
+        forced: flag(disposition, "forced"),
+        hearingImpaired: flag(disposition, "hearing_impaired"),
+        comment: flag(disposition, "comment"),
+        visualImpaired: flag(disposition, "visual_impaired"),
+        attachedPic: flag(disposition, "attached_pic"),
+        closedCaptions: numberOr(raw.closed_captions, 0) === 1,
+        width: numberOr(raw.width, 0),
+        height: numberOr(raw.height, 0),
+        frames,
+      };
+    }
+    
+    export function parseProbe(json: unknown): Probe {
+      if (!isRecord(json) || !Array.isArray(json.streams)) {
+        throw new Error("ffprobe output has no streams");
+      }
+      const format = isRecord(json.format) ? json.format : {};
+      return {
+        formatName: text(format.format_name),
+        durationSeconds: numberOr(format.duration, null),
+        sizeBytes: numberOr(format.size, 0),
+        streams: json.streams.map(parseStream),
+      };
+    }
+    
+    const ofType = (probe: Probe, type: string) =>
+      probe.streams.filter((s) => s.type === type);
+    
+    const isCommentary = (s: Stream) =>
+      s.comment || s.visualImpaired || /commentary/i.test(s.title);
+    
+    function codecRank(s: Stream): number {
+      if (s.codec === "truehd" || s.codec === "flac" || s.codec === "alac")
+        return 6;
+      if (s.codec.startsWith("pcm_")) return 6;
+      if (s.codec === "dts") {
+        if (/MA/.test(s.profile)) return 6;
+        return /HRA|HD/.test(s.profile) ? 5 : 4;
+      }
+      if (s.codec === "eac3") return 4;
+      if (s.codec === "ac3") return 3;
+      if (["aac", "opus", "vorbis"].includes(s.codec)) return 2;
+      return 1;
+    }
+    
+    export function planAudio(probe: Probe): AudioPlan {
+      const audio = ofType(probe, "audio");
+      if (audio.length === 0) return { action: "none", reason: "no audio" };
+      const primary = audio.find((s) => s.isDefault) ?? audio[0];
+      if (primary.codec === "ac3") {
+        return { action: "none", reason: "default audio is ac3" };
+      }
+      const language = normalizeLanguage(primary.language);
+      const candidates = audio.filter(
+        (s) =>
+          !isCommentary(s) &&
+          (language === "und" || normalizeLanguage(s.language) === language),
+      );
+      const pool = candidates.length > 0 ? candidates : [primary];
+      const best = [...pool].sort(
+        (a, b) =>
+          b.channels - a.channels ||
+          codecRank(b) - codecRank(a) ||
+          audio.indexOf(a) - audio.indexOf(b),
+      )[0];
+      const surround = best.channels >= 6;
+      const encode = best.codec !== "ac3";
+      const channels = encode ? (surround ? 6 : 2) : best.channels;
+      return {
+        action: "add-ac3",
+        sourceAudioIndex: audio.indexOf(best),
+        sourceCodec: best.codec,
+        encode,
+        channels,
+        bitrate: surround ? SURROUND_BITRATE : STEREO_BITRATE,
+        language: normalizeLanguage(best.language),
+        title: `Dolby Digital ${channelLabel(channels)}`,
+      };
+    }
+    
+    const channelLabel = (channels: number) =>
+      channels === 6 ? "5.1" : channels === 2 ? "2.0" : `${channels}ch`;
+    
+    export function normalizeLanguage(value: string): string {
+      const code = value.toLowerCase().split(/[-_]/)[0];
+      return /^[a-z]{2,3}$/.test(code) ? code : "und";
+    }
+    
+    const isSdh = (s: Stream) =>
+      s.hearingImpaired || /\b(sdh|cc|hearing)\b/i.test(s.title);
+    
+    export function planSubtitles(
+      probe: Probe,
+      languages: string[] = [],
+    ): SubtitleJob[] {
+      const jobs: SubtitleJob[] = ofType(probe, "subtitle").flatMap(
+        (s, subtitleIndex): SubtitleJob[] =>
+          TEXT_SUBTITLE_CODECS.has(s.codec)
+            ? [
+                {
+                  kind: "stream",
+                  subtitleIndex,
+                  codec: s.codec,
+                  language: normalizeLanguage(s.language),
+                  forced: s.forced || /\bforced\b/i.test(s.title),
+                  sdh: isSdh(s),
+                },
+              ]
+            : [],
+      );
+      if (ofType(probe, "video").some((s) => s.closedCaptions)) {
+        jobs.push({ kind: "cc", language: "eng", forced: false, sdh: true });
+      }
+      return languages.length === 0
+        ? jobs
+        : jobs.filter((job) => languages.includes(job.language));
+    }
+    
+    export function sidecarPath(
+      mediaPath: string,
+      job: { language: string; forced: boolean; sdh: boolean },
+      ordinal: number,
+    ): string {
+      const base = basename(mediaPath, extname(mediaPath));
+      const parts = [base];
+      if (ordinal > 1) parts.push(`${ordinal}`);
+      parts.push(job.language);
+      if (job.forced) parts.push("forced");
+      if (job.sdh) parts.push("sdh");
+      return join(dirname(mediaPath), `${parts.join(".")}.srt`);
+    }
+    
+    export function containerFor(path: string): Container | null {
+      return CONTAINERS[extname(path).toLowerCase()] ?? null;
+    }
+    
+    export function isVideoFile(path: string): boolean {
+      const ext = extname(path).toLowerCase();
+      return ext in CONTAINERS || UNSUPPORTED_VIDEO.includes(ext);
+    }
+    
+    export function tempPathFor(mediaPath: string): string {
+      const name = basename(mediaPath);
+      return join(dirname(mediaPath), `.${name}.remux.tmp${extname(name)}`);
+    }
+    
+    const STAT_TAG =
+      /^(BPS|DURATION|NUMBER_OF_FRAMES|NUMBER_OF_BYTES|_STATISTICS_.*)(-.*)?$/i;
+    
+    export function buildRemuxArgs(
+      input: string,
+      output: string,
+      probe: Probe,
+      plan: Extract<AudioPlan, { action: "add-ac3" }>,
+      container: Container,
+    ): string[] {
+      const audio = ofType(probe, "audio");
+      const source = audio[plan.sourceAudioIndex];
+      const args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"];
+      if (container === "avi") args.push("-fflags", "+genpts");
+      args.push("-i", input);
+      args.push(
+        "-map",
+        "0:v?",
+        "-map",
+        `0:a:${plan.sourceAudioIndex}`,
+        "-map",
+        "0:a",
+      );
+      args.push("-map", "0:s?");
+      if (container === "matroska") args.push("-map", "0:t?");
+      args.push("-map_metadata", "0", "-map_chapters", "0", "-c", "copy");
+      if (plan.encode) {
+        args.push(
+          "-c:a:0",
+          "ac3",
+          "-b:a:0",
+          plan.bitrate,
+          "-ac:a:0",
+          `${plan.channels}`,
+          "-ar:a:0",
+          "48000",
+        );
+        for (const key of Object.keys(source.tags)) {
+          if (STAT_TAG.test(key)) args.push("-metadata:s:a:0", `${key}=`);
+        }
+      }
+      args.push("-disposition:a:0", "default");
+      args.push("-metadata:s:a:0", `language=${plan.language}`);
+      args.push("-metadata:s:a:0", `title=${plan.title}`);
+      for (let i = 1; i <= audio.length; i++) {
+        args.push(`-disposition:a:${i}`, "-default");
+      }
+      if (container === "matroska") {
+        args.push("-default_mode", "passthrough", "-max_interleave_delta", "0");
+      }
+      args.push("-max_muxing_queue_size", "4096", "-f", container, output);
+      return args;
+    }
+    
+    const close = (a: number | null, b: number | null) =>
+      a === null || b === null || Math.abs(a - b) <= DURATION_TOLERANCE_SECONDS;
+    
+    export function verifyRemux(
+      before: Probe,
+      after: Probe,
+      plan: Extract<AudioPlan, { action: "add-ac3" }>,
+    ): string[] {
+      const problems: string[] = [];
+      if (!close(before.durationSeconds, after.durationSeconds)) {
+        problems.push(
+          `duration ${after.durationSeconds}s differs from ${before.durationSeconds}s`,
+        );
+      }
+      if (after.sizeBytes < before.sizeBytes * MIN_SIZE_RATIO) {
+        problems.push(`size ${after.sizeBytes} shrank from ${before.sizeBytes}`);
+      }
+      const videoBefore = ofType(before, "video");
+      const videoAfter = ofType(after, "video");
+      if (videoBefore.length !== videoAfter.length) {
+        problems.push(
+          `video streams ${videoAfter.length} != ${videoBefore.length}`,
+        );
+      } else {
+        videoBefore.forEach((b, i) => {
+          const a = videoAfter[i];
+          if (a.codec !== b.codec) {
+            problems.push(`video ${i} codec ${a.codec} != ${b.codec}`);
+          }
+          if (a.width !== b.width || a.height !== b.height) {
+            problems.push(
+              `video ${i} size ${a.width}x${a.height} != ${b.width}x${b.height}`,
+            );
+          }
+          if (
+            a.frames !== null &&
+            b.frames !== null &&
+            Math.abs(a.frames - b.frames) > Math.max(2, b.frames * 0.001)
+          ) {
+            problems.push(`video ${i} frames ${a.frames} != ${b.frames}`);
+          }
+        });
+      }
+      const audioBefore = ofType(before, "audio");
+      const audioAfter = ofType(after, "audio");
+      if (audioAfter.length !== audioBefore.length + 1) {
+        problems.push(
+          `audio streams ${audioAfter.length} != ${audioBefore.length + 1}`,
+        );
+      } else {
+        const [added, ...originals] = audioAfter;
+        if (added.codec !== "ac3" || added.channels !== plan.channels) {
+          problems.push(
+            `first audio is ${added.codec} ${added.channels}ch, not ac3 ${plan.channels}ch`,
+          );
+        }
+        if (!added.isDefault) problems.push("new ac3 track is not default");
+        originals.forEach((a, i) => {
+          if (a.codec !== audioBefore[i].codec) {
+            problems.push(
+              `audio ${i + 1} codec ${a.codec} != ${audioBefore[i].codec}`,
+            );
+          }
+          if (a.isDefault) problems.push(`original audio ${i} is still default`);
+        });
+      }
+      for (const type of ["subtitle", "attachment"]) {
+        const was = ofType(before, type).map((s) => s.codec);
+        const now = ofType(after, type).map((s) => s.codec);
+        if (was.join(",") !== now.join(",")) {
+          problems.push(`${type} streams [${now}] != [${was}]`);
+        }
+      }
+      return problems;
+    }
+    
+    const ARR_APPS: readonly ("sonarr" | "radarr")[] = ["sonarr", "radarr"];
+    
+    export type HookTarget =
+      | { kind: "test" }
+      | { kind: "ignored"; event: string }
+      | { kind: "arr"; app: "sonarr" | "radarr"; path: string; id: number }
+      | { kind: "nzbget"; directory: string };
+    
+    export function hookTarget(
+      env: Record<string, string | undefined>,
+    ): HookTarget | null {
+      if (env.NZBPP_DIRECTORY) {
+        const status = env.NZBPP_TOTALSTATUS ?? "";
+        return status === "SUCCESS"
+          ? { kind: "nzbget", directory: env.NZBPP_DIRECTORY }
+          : { kind: "ignored", event: `nzbget ${status}` };
+      }
+      for (const app of ARR_APPS) {
+        const event = env[`${app}_eventtype`];
+        if (event === undefined) continue;
+        if (event === "Test") return { kind: "test" };
+        const path =
+          app === "sonarr"
+            ? env.sonarr_episodefile_path
+            : env.radarr_moviefile_path;
+        const id = Number.parseInt(
+          (app === "sonarr" ? env.sonarr_series_id : env.radarr_movie_id) ?? "",
+          10,
+        );
+        if (event !== "Download" || !path) return { kind: "ignored", event };
+        return { kind: "arr", app, path, id: Number.isFinite(id) ? id : 0 };
+      }
+      return null;
+    }
+    
+    const HELP = `Usage: bun media-normalize.ts [--dry-run] [--concurrency N] [--min-age-minutes N] PATH...
+           bun media-normalize.ts --drain
+    
+    Adds a default AC3 track in front of non-AC3 default audio (originals kept)
+    and extracts text subtitles and closed captions to Plex-named .srt sidecars.
+    PATHs are files or directories walked recursively (hidden entries skipped).
+    --dry-run probes and reports planned actions with totals, writing nothing.
+    Also runs as an NZBGet extension and a Sonarr/Radarr Custom Script.
+    Environment: see the header of this file.`;
+    
+    const positive = (
+      value: string | undefined,
+      fallback: number,
+      name: string,
+    ) => {
+      if (value === undefined || value === "") return fallback;
+      const parsed = Number.parseInt(value, 10);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new Error(`${name} must be a non-negative integer, got ${value}`);
+      }
+      return parsed;
+    };
+    
+    export function readRunConfig(
+      argv: string[],
+      env: Record<string, string | undefined>,
+    ): RunConfig | "help" {
+      const flags = new Map<string, string>();
+      const paths: string[] = [];
+      let dryRun = env.DRY_RUN === "true";
+      let drain = false;
+      for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === "--help" || arg === "-h") return "help";
+        if (arg === "--dry-run") dryRun = true;
+        else if (arg === "--drain") drain = true;
+        else if (arg.startsWith("--")) {
+          const value = argv[i + 1];
+          if (value === undefined) throw new Error(`${arg} needs a value`);
+          flags.set(arg.slice(2), value);
+          i++;
+        } else paths.push(arg);
+      }
+      const concurrency = positive(
+        flags.get("concurrency") ?? env.CONCURRENCY,
+        2,
+        "CONCURRENCY",
+      );
+      return {
+        dryRun,
+        drain,
+        paths,
+        concurrency: Math.max(1, concurrency),
+        minAgeMinutes: positive(
+          flags.get("min-age-minutes") ?? env.MIN_AGE_MINUTES,
+          60,
+          "MIN_AGE_MINUTES",
+        ),
+        lockStaleMinutes: positive(
+          env.LOCK_STALE_MINUTES,
+          360,
+          "LOCK_STALE_MINUTES",
+        ),
+        exclude: (env.EXCLUDE ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        subtitleLanguages: (env.SUBTITLE_LANGUAGES ?? "")
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean),
+        stateFile: env.STATE_FILE ?? "",
+        ffmpeg: env.FFMPEG || "ffmpeg",
+        ffprobe: env.FFPROBE || "ffprobe",
+        ffmpegLibraryPath: env.FFMPEG_LIBRARY_PATH ?? "",
+        ffmpegTimeoutMinutes: positive(
+          env.FFMPEG_TIMEOUT_MINUTES,
+          240,
+          "FFMPEG_TIMEOUT_MINUTES",
+        ),
+        plexUrl: (env.PLEX_URL ?? "").replace(/\/+$/, ""),
+        plexToken: env.PLEX_TOKEN ?? "",
+        arrApp: env.ARR_APP ?? "",
+        arrUrl: (env.ARR_URL ?? "").replace(/\/+$/, ""),
+        arrApiKey: env.ARR_API_KEY ?? "",
+        configXml: env.CONFIG_XML || "/config/config.xml",
+        queueDir: env.QUEUE_DIR || "/config/media-normalize/queue",
+        logFile: env.LOG_FILE || "/config/logs/media-normalize.log",
+        logFormat: env.LOG_FORMAT === "nzbget" ? "nzbget" : "json",
+      };
+    }
+    
+    function toolCommand(binary: string, libraryPath: string): string[] {
+      return libraryPath
+        ? [
+            join(libraryPath, "ld-linux-x86-64.so.2"),
+            "--library-path",
+            libraryPath,
+            binary,
+          ]
+        : [binary];
+    }
+    
+    async function run(
+      command: string[],
+      timeoutMs: number,
+    ): Promise<{ stdout: string; stderr: string; code: number }> {
+      const child = Bun.spawn(command, {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+      try {
+        const [stdout, stderr, code] = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ]);
+        return { stdout, stderr, code };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    
+    const tail = (value: string) => value.trim().split("\n").slice(-5).join(" | ");
+    
+    export function systemTools(
+      ffmpeg: string,
+      ffprobe: string,
+      libraryPath = "",
+      defaultTimeoutMs = 4 * 3600 * 1000,
+    ): Tools {
+      return {
+        async probe(path) {
+          const result = await run(
+            [
+              ...toolCommand(ffprobe, libraryPath),
+              "-v",
+              "error",
+              "-print_format",
+              "json",
+              "-show_format",
+              "-show_streams",
+              path,
+            ],
+            600_000,
+          );
+          if (result.code !== 0) {
+            throw new Error(
+              `ffprobe exited ${result.code}: ${tail(result.stderr)}`,
+            );
+          }
+          return parseProbe(JSON.parse(result.stdout));
+        },
+        async ffmpeg(args, timeoutMs = defaultTimeoutMs) {
+          const result = await run(
+            [...toolCommand(ffmpeg, libraryPath), ...args],
+            timeoutMs,
+          );
+          if (result.code !== 0) {
+            throw new Error(`ffmpeg exited ${result.code}: ${tail(result.stderr)}`);
+          }
+        },
+      };
+    }
+    
+    const exists = async (path: string) => {
+      try {
+        await stat(path);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    
+    async function sameBytes(a: string, b: string): Promise<boolean> {
+      const [x, y] = await Promise.all([readFile(a), readFile(b)]);
+      return x.equals(y);
+    }
+    
+    async function acquireLock(
+      lock: string,
+      staleMinutes: number,
+      log: Logger,
+    ): Promise<boolean> {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const handle = await open(lock, "wx", 0o600);
+          await handle.close();
+          return true;
+        } catch (error) {
+          const existing = await stat(lock).catch(() => null);
+          if (!existing) throw error;
+          if (Date.now() - existing.mtimeMs < staleMinutes * 60_000) return false;
+          log("warn", "removing stale temp file", { path: lock });
+          await unlink(lock).catch(() => {});
+        }
+      }
+      return false;
+    }
+    
+    const FFMPEG_HEAD = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"];
+    
+    type StreamJob = Extract<SubtitleJob, { kind: "stream" }>;
+    
+    interface PlannedSidecar {
+      job: SubtitleJob;
+      out: string;
+    }
+    
+    export function subtitleOutputArgs(
+      outputs: { job: StreamJob; out: string }[],
+    ): string[] {
+      return outputs.flatMap(({ job, out }) => [
+        "-map",
+        `0:s:${job.subtitleIndex}`,
+        "-c:s",
+        "srt",
+        "-f",
+        "srt",
+        out,
+      ]);
+    }
+    
+    async function extractClosedCaptions(
+      media: string,
+      out: string,
+      ctx: RunContext,
+    ): Promise<void> {
+      const dir = await mkdtemp(join(tmpdir(), "media-normalize-"));
+      try {
+        const link = join(dir, `input${extname(media).toLowerCase()}`);
+        await symlink(media, link);
+        await ctx.tools.ffmpeg(
+          [
+            ...FFMPEG_HEAD,
+            "-f",
+            "lavfi",
+            "-i",
+            `movie=${link}[out0+subcc]`,
+            "-map",
+            "0:s",
+            "-c:s",
+            "srt",
+            "-f",
+            "srt",
+            out,
+          ],
+          ctx.config.ffmpegTimeoutMinutes * 60_000,
+        );
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+    
+    async function placeSidecar(
+      media: string,
+      job: SubtitleJob,
+      extracted: string,
+      mode: number,
+    ): Promise<string | null> {
+      for (let ordinal = 1; ordinal <= MAX_SIDECAR_ORDINAL; ordinal++) {
+        const target = sidecarPath(media, job, ordinal);
+        if (!(await exists(target))) {
+          await chmod(extracted, mode);
+          await rename(extracted, target);
+          return target;
+        }
+        if (await sameBytes(target, extracted)) return null;
+      }
+      throw new Error(
+        `no free sidecar name for ${job.language} after ${MAX_SIDECAR_ORDINAL}`,
+      );
+    }
+    
+    function plannedTemps(media: string, jobs: SubtitleJob[]): PlannedSidecar[] {
+      const dir = dirname(media);
+      const base = basename(media);
+      return jobs.map((job, k) => ({
+        job,
+        out: join(dir, `.${base}.sub${k}.tmp.srt`),
+      }));
+    }
+    
+    async function placeSidecars(
+      media: string,
+      planned: PlannedSidecar[],
+      mode: number,
+      ctx: RunContext,
+    ): Promise<string[]> {
+      const written: string[] = [];
+      for (const { job, out } of planned) {
+        if (job.kind === "cc") {
+          try {
+            await extractClosedCaptions(media, out, ctx);
+          } catch (error) {
+            ctx.log("warn", "closed caption extraction failed", {
+              path: media,
+              error: errorMessage(error),
+            });
+            continue;
+          }
+        }
+        const info = await stat(out).catch(() => null);
+        if (!info || info.size === 0) {
+          ctx.log("info", "subtitle track produced no text", {
+            path: media,
+            language: job.language,
+            kind: job.kind,
+          });
+          continue;
+        }
+        const placed = await placeSidecar(media, job, out, mode);
+        if (placed) written.push(placed);
+      }
+      return written;
+    }
+    
+    async function plannedSidecars(media: string, jobs: SubtitleJob[]) {
+      const missing: string[] = [];
+      for (const job of jobs) {
+        const target = sidecarPath(media, job, 1);
+        if (!(await exists(target))) missing.push(target);
+      }
+      return missing;
+    }
+    
+    const addedBytes = (
+      plan: Extract<AudioPlan, { action: "add-ac3" }>,
+      probe: Probe,
+    ) =>
+      Math.round(
+        (Number.parseInt(plan.bitrate, 10) * 1000 * (probe.durationSeconds ?? 0)) /
+          8,
+      );
+    
+    interface Original {
+      size: number;
+      mtimeMs: number;
+      mode: number;
+      uid: number;
+      gid: number;
+    }
+    
+    async function replaceOriginal(
+      media: string,
+      lock: string,
+      probe: Probe,
+      plan: Extract<AudioPlan, { action: "add-ac3" }>,
+      original: Original,
+      ctx: RunContext,
+    ): Promise<void> {
+      const after = await ctx.tools.probe(lock);
+      const problems = verifyRemux(probe, after, plan);
+      if (problems.length > 0) {
+        throw new Error(`verification failed: ${problems.join("; ")}`);
+      }
+      const current = await stat(media);
+      if (current.size !== original.size || current.mtimeMs !== original.mtimeMs) {
+        throw new Error("original changed during the remux");
+      }
+      const handle = await open(lock, "r+");
+      try {
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await chmod(lock, original.mode & 0o7777);
+      if (process.getuid?.() === 0) await chown(lock, original.uid, original.gid);
+      await rename(lock, media);
+    }
+    
+    export async function processFile(
+      media: string,
+      ctx: RunContext,
+    ): Promise<FileResult> {
+      const result = (
+        status: FileResult["status"],
+        extra: Partial<FileResult> = {},
+      ): FileResult => ({ path: media, status, sidecars: [], ...extra });
+      const skip = (reason: string) => result("skipped", { reason });
+      const { config } = ctx;
+      const timeoutMs = config.ffmpegTimeoutMinutes * 60_000;
+    
+      if (config.exclude.some((part) => media.includes(part)))
+        return skip("excluded");
+      const container = containerFor(media);
+      if (!container) return skip("unsupported-container");
+      const original = await stat(media).catch(() => null);
+      if (!original?.isFile()) return skip("not-a-file");
+      if (
+        config.minAgeMinutes > 0 &&
+        Date.now() - original.mtimeMs < config.minAgeMinutes * 60_000
+      ) {
+        return skip("recently-modified");
+      }
+      if (ctx.state?.seen(media, original.size, original.mtimeMs)) {
+        return skip("already-processed");
+      }
+      const busy = await ctx.isBusy(media);
+      if (busy) return skip(busy);
+    
+      const lock = tempPathFor(media);
+      let locked = false;
+      let temps: PlannedSidecar[] = [];
+      try {
+        if (!config.dryRun) {
+          locked = await acquireLock(lock, config.lockStaleMinutes, ctx.log);
+          if (!locked) return skip("locked");
+        }
+        const probe = await ctx.tools.probe(media);
+        const audio = planAudio(probe);
+        const subtitles = planSubtitles(probe, config.subtitleLanguages);
+        const sourceCodec =
+          audio.action === "add-ac3" ? audio.sourceCodec : undefined;
+        const added =
+          audio.action === "add-ac3" ? addedBytes(audio, probe) : undefined;
+    
+        if (config.dryRun) {
+          const sidecars = await plannedSidecars(media, subtitles);
+          if (audio.action === "none" && sidecars.length === 0) {
+            return result("unchanged", { reason: audio.reason });
+          }
+          return result("planned", {
+            sidecars,
+            ...(sourceCodec ? { sourceCodec, addedBytes: added } : {}),
+          });
+        }
+    
+        temps = plannedTemps(media, subtitles);
+        const streamOutputs = temps.flatMap(({ job, out }) =>
+          job.kind === "stream" ? [{ job, out }] : [],
+        );
+        if (audio.action === "add-ac3") {
+          await ctx.tools.ffmpeg(
+            [
+              ...buildRemuxArgs(media, lock, probe, audio, container),
+              ...subtitleOutputArgs(streamOutputs),
+            ],
+            timeoutMs,
+          );
+        } else if (streamOutputs.length > 0) {
+          await ctx.tools.ffmpeg(
+            [...FFMPEG_HEAD, "-i", media, ...subtitleOutputArgs(streamOutputs)],
+            timeoutMs,
+          );
+        }
+        const sidecars = await placeSidecars(
+          media,
+          temps,
+          original.mode & 0o7777,
+          ctx,
+        );
+        let status: FileResult["status"] = "unchanged";
+        if (audio.action === "add-ac3") {
+          await replaceOriginal(media, lock, probe, audio, original, ctx);
+          locked = false;
+          status = "remuxed";
+        }
+        const done = result(status, {
+          sidecars,
+          ...(sourceCodec ? { sourceCodec, addedBytes: added } : {}),
+          ...(audio.action === "none" ? { reason: audio.reason } : {}),
+        });
+        const after = await stat(media);
+        await ctx.state?.record(media, after.size, after.mtimeMs);
+        if (status === "remuxed" || sidecars.length > 0) {
+          try {
+            await ctx.afterChange(media, done);
+          } catch (error) {
+            ctx.log("warn", "refresh after change failed", {
+              path: media,
+              error: errorMessage(error),
+            });
+          }
+        }
+        return done;
+      } catch (error) {
+        return result("failed", { reason: errorMessage(error) });
+      } finally {
+        await Promise.all(temps.map(({ out }) => rm(out, { force: true })));
+        if (locked) await rm(lock, { force: true });
+      }
+    }
+    
+    export async function* walkMedia(root: string): AsyncGenerator<string> {
+      const info = await stat(root);
+      if (info.isFile()) {
+        if (isVideoFile(root)) yield root;
+        return;
+      }
+      const entries = await readdir(root, { withFileTypes: true });
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (entry.name.startsWith(".") || entry.name === "@eaDir") continue;
+        const path = join(root, entry.name);
+        if (entry.isDirectory()) yield* walkMedia(path);
+        else if (entry.isFile() && isVideoFile(path)) yield path;
+      }
+    }
+    
+    export interface Summary {
+      files: number;
+      byStatus: Record<string, number>;
+      remuxBySourceCodec: Record<string, number>;
+      skipReasons: Record<string, number>;
+      sidecars: number;
+      addedBytes: number;
+    }
+    
+    const bump = (counts: Record<string, number>, key: string) => {
+      counts[key] = (counts[key] ?? 0) + 1;
+    };
+    
+    export function summarize(results: FileResult[]): Summary {
+      const summary: Summary = {
+        files: results.length,
+        byStatus: {},
+        remuxBySourceCodec: {},
+        skipReasons: {},
+        sidecars: 0,
+        addedBytes: 0,
+      };
+      for (const r of results) {
+        bump(summary.byStatus, r.status);
+        if ((r.status === "remuxed" || r.status === "planned") && r.sourceCodec) {
+          bump(summary.remuxBySourceCodec, r.sourceCodec);
+        }
+        if (r.status === "skipped" && r.reason) bump(summary.skipReasons, r.reason);
+        summary.sidecars += r.sidecars.length;
+        if (r.status === "remuxed" || r.status === "planned") {
+          summary.addedBytes += r.addedBytes ?? 0;
+        }
+      }
+      return summary;
+    }
+    
+    export function makeLogger(format: "json" | "nzbget"): Logger {
+      return (level, msg, fields = {}) => {
+        if (format === "nzbget") {
+          const prefix = { info: "INFO", warn: "WARNING", error: "ERROR" }[level];
+          const detail = Object.entries(fields)
+            .map(
+              ([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`,
+            )
+            .join(" ");
+          process.stdout.write(`[${prefix}] ${msg}${detail ? ` ${detail}` : ""}\n`);
+          return;
+        }
+        const line = JSON.stringify({
+          time: new Date().toISOString(),
+          level,
+          msg,
+          ...fields,
+        });
+        (level === "error" ? process.stderr : process.stdout).write(`${line}\n`);
+      };
+    }
+    
+    async function fileStateStore(path: string): Promise<StateStore> {
+      const seen = new Map<string, string>();
+      const key = (size: number, mtimeMs: number) =>
+        `${size}:${Math.trunc(mtimeMs)}`;
+      try {
+        for (const line of (await readFile(path, "utf8")).split("\n")) {
+          if (!line.trim()) continue;
+          const entry: unknown = JSON.parse(line);
+          if (isRecord(entry) && typeof entry.path === "string") {
+            seen.set(
+              entry.path,
+              key(numberOr(entry.size, 0), numberOr(entry.mtimeMs, 0)),
+            );
+          }
+        }
+      } catch (error) {
+        if (await exists(path)) throw error;
+        await mkdir(dirname(path), { recursive: true });
+      }
+      return {
+        seen: (p, size, mtimeMs) => seen.get(p) === key(size, mtimeMs),
+        async record(p, size, mtimeMs) {
+          seen.set(p, key(size, mtimeMs));
+          await appendFile(
+            path,
+            `${JSON.stringify({ path: p, size, mtimeMs: Math.trunc(mtimeMs) })}\n`,
+          );
+        },
+      };
+    }
+    
+    export class Http {
+      constructor(
+        private readonly fetcher: typeof fetch = fetch,
+        private readonly timeoutMs = 30_000,
+      ) {}
+    
+      async json(url: string, init: RequestInit = {}): Promise<unknown> {
+        const response = await this.fetcher(url, {
+          ...init,
+          signal: AbortSignal.timeout(this.timeoutMs),
+          headers: { Accept: "application/json", ...init.headers },
+        });
+        if (!response.ok) {
+          throw new Error(
+            `${init.method ?? "GET"} ${url.replace(/X-Plex-Token=[^&]+/, "X-Plex-Token=***")}: HTTP ${response.status}`,
+          );
+        }
+        const body = await response.text();
+        return body ? JSON.parse(body) : null;
+      }
+    }
+    
+    const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+    const field = (value: unknown, key: string): unknown =>
+      isRecord(value) ? value[key] : undefined;
+    
+    const under = (path: string, folder: string) =>
+      folder !== "" &&
+      (path === folder || path.startsWith(`${folder.replace(/\/+$/, "")}/`));
+    
+    export class Plex {
+      private sections: { key: string; locations: string[] }[] | null = null;
+      private sessions: { at: number; files: Set<string> } | null = null;
+    
+      constructor(
+        private readonly url: string,
+        private readonly token: string,
+        private readonly http: Http,
+      ) {}
+    
+      private get(path: string, params: Record<string, string> = {}) {
+        const query = new URLSearchParams({
+          ...params,
+          "X-Plex-Token": this.token,
+        });
+        return this.http.json(`${this.url}${path}?${query}`);
+      }
+    
+      async playing(): Promise<Set<string>> {
+        if (this.sessions && Date.now() - this.sessions.at < 30_000) {
+          return this.sessions.files;
+        }
+        const body = await this.get("/status/sessions");
+        const files = new Set<string>();
+        for (const item of list(field(field(body, "MediaContainer"), "Metadata"))) {
+          for (const media of list(field(item, "Media"))) {
+            for (const part of list(field(media, "Part"))) {
+              const file = field(part, "file");
+              if (typeof file === "string") files.add(file);
+            }
+          }
+        }
+        this.sessions = { at: Date.now(), files };
+        return files;
+      }
+    
+      async refresh(path: string): Promise<void> {
+        if (!this.sections) {
+          const body = await this.get("/library/sections");
+          this.sections = list(
+            field(field(body, "MediaContainer"), "Directory"),
+          ).map((dir) => ({
+            key: text(field(dir, "key")),
+            locations: list(field(dir, "Location")).map((l) =>
+              text(field(l, "path")),
+            ),
+          }));
+        }
+        const section = this.sections.find((s) =>
+          s.locations.some((location) => under(path, location)),
+        );
+        if (!section) throw new Error(`no Plex section contains ${path}`);
+        await this.get(`/library/sections/${section.key}/refresh`, {
+          path: dirname(path),
+        });
+      }
+    }
+    
+    export class Arr {
+      private items: { id: number; path: string }[] | null = null;
+      private queue: { at: number; folders: string[] } | null = null;
+    
+      constructor(
+        readonly app: "sonarr" | "radarr",
+        private readonly url: string,
+        private readonly apiKey: string,
+        private readonly http: Http,
+      ) {}
+    
+      private request(path: string, init: RequestInit = {}) {
+        return this.http.json(`${this.url}/api/v3${path}`, {
+          ...init,
+          headers: { "X-Api-Key": this.apiKey, "Content-Type": "application/json" },
+        });
+      }
+    
+      private async library() {
+        if (!this.items) {
+          const body = await this.request(
+            this.app === "sonarr" ? "/series" : "/movie",
+          );
+          this.items = list(body).map((item) => ({
+            id: numberOr(field(item, "id"), 0),
+            path: text(field(item, "path")),
+          }));
+        }
+        return this.items;
+      }
+    
+      async queuedFolders(): Promise<string[]> {
+        if (this.queue && Date.now() - this.queue.at < 300_000)
+          return this.queue.folders;
+        const body = await this.request("/queue?pageSize=1000");
+        const key = this.app === "sonarr" ? "seriesId" : "movieId";
+        const ids = new Set(
+          list(field(body, "records")).map((r) => numberOr(field(r, key), 0)),
+        );
+        const folders = (await this.library())
+          .filter((item) => ids.has(item.id))
+          .map((item) => item.path);
+        this.queue = { at: Date.now(), folders };
+        return folders;
+      }
+    
+      async rescan(path: string, knownId = 0): Promise<boolean> {
+        const id =
+          knownId ||
+          (await this.library()).find((item) => under(path, item.path))?.id ||
+          0;
+        if (!id) return false;
+        const body =
+          this.app === "sonarr"
+            ? { name: "RescanSeries", seriesId: id }
+            : { name: "RescanMovie", movieId: id };
+        await this.request("/command", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+        return true;
+      }
+    }
+    
+    function readApiKey(configXml: string): string {
+      try {
+        return (
+          readFileSync(configXml, "utf8").match(/<ApiKey>([^<]+)<\/ApiKey>/)?.[1] ??
+          ""
+        );
+      } catch {
+        return "";
+      }
+    }
+    
+    function makeArr(
+      config: RunConfig,
+      http: Http,
+      app = config.arrApp,
+    ): Arr | null {
+      if (app !== "sonarr" && app !== "radarr") return null;
+      const url =
+        config.arrUrl || `http://localhost:${app === "sonarr" ? 8989 : 7878}`;
+      const key = config.arrApiKey || readApiKey(config.configXml);
+      return key ? new Arr(app, url, key, http) : null;
+    }
+    
+    export async function runPool(
+      paths: AsyncIterable<string>,
+      concurrency: number,
+      work: (path: string) => Promise<FileResult>,
+    ): Promise<FileResult[]> {
+      const results: FileResult[] = [];
+      const iterator = paths[Symbol.asyncIterator]();
+      const worker = async () => {
+        for (;;) {
+          const next = await iterator.next();
+          if (next.done) return;
+          results.push(await work(next.value));
+        }
+      };
+      await Promise.all(Array.from({ length: concurrency }, worker));
+      return results;
+    }
+    
+    function buildContext(
+      config: RunConfig,
+      log: Logger,
+      http: Http,
+      options: { arr: Arr | null; arrId?: number; busyChecks: boolean },
+    ): RunContext {
+      const plex =
+        config.plexUrl && config.plexToken
+          ? new Plex(config.plexUrl, config.plexToken, http)
+          : null;
+      const { arr } = options;
+      return {
+        config,
+        log,
+        state: null,
+        tools: systemTools(
+          config.ffmpeg,
+          config.ffprobe,
+          config.ffmpegLibraryPath,
+          config.ffmpegTimeoutMinutes * 60_000,
+        ),
+        async isBusy(path) {
+          if (plex) {
+            try {
+              if ((await plex.playing()).has(path)) return "plex-session";
+            } catch (error) {
+              log("warn", "Plex sessions unavailable", {
+                error: errorMessage(error),
+              });
+            }
+          }
+          if (arr && options.busyChecks) {
+            try {
+              if (
+                (await arr.queuedFolders()).some((folder) => under(path, folder))
+              ) {
+                return `${arr.app}-queue`;
+              }
+            } catch (error) {
+              log("warn", `${arr.app} queue unavailable`, {
+                error: errorMessage(error),
+              });
+            }
+          }
+          return null;
+        },
+        async afterChange(path) {
+          const step = async (name: string, action: () => Promise<unknown>) => {
+            try {
+              return await action();
+            } catch (error) {
+              log("warn", `${name} failed`, { path, error: errorMessage(error) });
+              return null;
+            }
+          };
+          if (plex) await step("Plex refresh", () => plex.refresh(path));
+          if (arr) {
+            const found = await step(`${arr.app} rescan`, () =>
+              arr.rescan(path, options.arrId ?? 0),
+            );
+            if (found === false) {
+              log("info", `not managed by ${arr.app}, no rescan`, { path });
+            }
+          }
+        },
+      };
+    }
+    
+    function logResult(log: Logger, result: FileResult) {
+      const { path, status, ...rest } = result;
+      const level: LogLevel = status === "failed" ? "error" : "info";
+      log(level, status, { path, ...rest });
+    }
+    
+    async function backfill(
+      config: RunConfig,
+      log: Logger,
+      http: Http,
+    ): Promise<number> {
+      const ctx = buildContext(config, log, http, {
+        arr: makeArr(config, http),
+        busyChecks: true,
+      });
+      if (config.stateFile) ctx.state = await fileStateStore(config.stateFile);
+      const roots = config.paths;
+      async function* everything() {
+        for (const root of roots) yield* walkMedia(root);
+      }
+      const results = await runPool(
+        everything(),
+        config.concurrency,
+        async (path) => {
+          const result = await processFile(path, ctx);
+          if (
+            result.status !== "skipped" ||
+            result.reason !== "already-processed"
+          ) {
+            logResult(log, result);
+          }
+          return result;
+        },
+      );
+      const summary = summarize(results);
+      const failed = summary.byStatus.failed ?? 0;
+      log(
+        failed ? "error" : "info",
+        config.dryRun ? "dry-run summary" : "summary",
+        {
+          ...summary,
+        },
+      );
+      return failed > 0 ? 1 : 0;
+    }
+    
+    const NZBGET_SUCCESS = 93;
+    const NZBGET_NONE = 95;
+    
+    async function nzbget(
+      directory: string,
+      config: RunConfig,
+      http: Http,
+    ): Promise<number> {
+      const log = makeLogger("nzbget");
+      const ctx = buildContext({ ...config, minAgeMinutes: 0 }, log, http, {
+        arr: null,
+        busyChecks: false,
+      });
+      ctx.afterChange = async () => {};
+      const files: string[] = [];
+      for await (const path of walkMedia(directory)) {
+        if (!/(^|[.\-_ ])sample([.\-_ ]|$)/i.test(basename(path))) files.push(path);
+      }
+      if (files.length === 0) {
+        log("info", "no video files", { directory });
+        return NZBGET_NONE;
+      }
+      const results = await runPool(
+        (async function* () {
+          yield* files;
+        })(),
+        1,
+        (path) => processFile(path, ctx),
+      );
+      for (const result of results) {
+        if (result.status === "failed") {
+          log("warn", `normalize failed, import continues: ${result.reason}`, {
+            path: result.path,
+          });
+        } else logResult(log, result);
+      }
+      return NZBGET_SUCCESS;
+    }
+    
+    const queueEntryPath = (queueDir: string, path: string) =>
+      join(
+        queueDir,
+        `${createHash("sha256").update(path).digest("hex").slice(0, 32)}.json`,
+      );
+    
+    async function enqueue(
+      target: Extract<HookTarget, { kind: "arr" }>,
+      config: RunConfig,
+      log: Logger,
+    ): Promise<number> {
+      await mkdir(config.queueDir, { recursive: true });
+      await writeFile(
+        queueEntryPath(config.queueDir, target.path),
+        JSON.stringify({ path: target.path, app: target.app, id: target.id }),
+      );
+      await mkdir(dirname(config.logFile), { recursive: true });
+      const out = openSync(config.logFile, "a");
+      try {
+        const child = spawn(process.execPath, [import.meta.path, "--drain"], {
+          detached: true,
+          stdio: ["ignore", out, out],
+          env: { ...process.env, ARR_APP: target.app },
+        });
+        child.unref();
+      } finally {
+        closeSync(out);
+      }
+      log("info", "queued", { path: target.path, app: target.app });
+      return 0;
+    }
+    
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    
+    async function drain(
+      config: RunConfig,
+      log: Logger,
+      http: Http,
+    ): Promise<number> {
+      const lock = `${config.queueDir}.lock`;
+      await mkdir(config.queueDir, { recursive: true });
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await writeFile(lock, `${process.pid}`, { flag: "wx" });
+          break;
+        } catch {
+          const pid = Number.parseInt(
+            await readFile(lock, "utf8").catch(() => ""),
+            10,
+          );
+          if (attempt > 0 || (Number.isFinite(pid) && alive(pid))) return 0;
+          await rm(lock, { force: true });
+        }
+      }
+      let failed = 0;
+      try {
+        for (let progressed = true; progressed; ) {
+          progressed = false;
+          const entries = (await readdir(config.queueDir)).filter((n) =>
+            n.endsWith(".json"),
+          );
+          for (const name of entries.sort()) {
+            const entryPath = join(config.queueDir, name);
+            const entry: unknown = JSON.parse(await readFile(entryPath, "utf8"));
+            const path = text(field(entry, "path"));
+            const app = text(field(entry, "app"));
+            const ctx = buildContext({ ...config, minAgeMinutes: 0 }, log, http, {
+              arr: makeArr(config, http, app),
+              arrId: numberOr(field(entry, "id"), 0),
+              busyChecks: false,
+            });
+            const result: FileResult = path
+              ? await processFile(path, ctx)
+              : {
+                  path: entryPath,
+                  status: "failed",
+                  reason: "bad queue entry",
+                  sidecars: [],
+                };
+            logResult(log, result);
+            if (result.status === "failed") failed++;
+            if (result.status === "skipped" && result.reason === "locked") continue;
+            await rm(entryPath, { force: true });
+            progressed = true;
+          }
+        }
+      } finally {
+        await rm(lock, { force: true });
+      }
+      return failed > 0 ? 1 : 0;
+    }
+    
+    export async function main(
+      argv: string[],
+      env: Record<string, string | undefined>,
+      fetcher: typeof fetch = fetch,
+    ): Promise<number> {
+      const http = new Http(fetcher);
+      let config: RunConfig | "help";
+      try {
+        config = readRunConfig(argv, env);
+      } catch (error) {
+        makeLogger("json")("error", errorMessage(error));
+        return 1;
+      }
+      if (config === "help") {
+        process.stdout.write(`${HELP}\n`);
+        return 0;
+      }
+      const log = makeLogger(config.logFormat);
+      try {
+        const target = hookTarget(env);
+        if (target?.kind === "test") return 0;
+        if (target?.kind === "ignored") {
+          return env.NZBPP_DIRECTORY ? NZBGET_NONE : 0;
+        }
+        if (target?.kind === "nzbget")
+          return await nzbget(target.directory, config, http);
+        if (target?.kind === "arr") return await enqueue(target, config, log);
+        if (config.drain) return await drain(config, log, http);
+        if (config.paths.length === 0)
+          throw new Error("no PATH given (see --help)");
+        return await backfill(config, log, http);
+      } catch (error) {
+        log("error", errorMessage(error));
+        return 1;
+      }
+    }
+    
+    if (import.meta.main) {
+      process.exit(await main(Bun.argv.slice(2), process.env));
+    }
+    
+
+---
 # Source: sonarr-config/templates/release-policy-cronjob.yaml
 apiVersion: v1
 kind: ConfigMap
@@ -5952,6 +7630,143 @@ spec:
               nfs:
                 server: "truenas.replaceme-domain.com"
                 path: "/mnt/ssd/downloads"
+
+---
+# Source: sonarr-config/templates/media-normalize-cronjob.yaml
+# Library backfill of files/media-normalize.ts; suspended, so it runs only as a Job created from it.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sonarr-media-normalize
+  namespace: media
+  labels:
+    app.kubernetes.io/part-of: sonarr
+    app.kubernetes.io/component: media-normalize
+spec:
+  suspend: true
+  schedule: "0 3 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1.2096e+06
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: sonarr
+            app.kubernetes.io/component: media-normalize
+          annotations:
+            checksum/script: d69a18d764efdfb97230c3f8d69edf392b88d84f9e1aa899e509040a7564805c
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 3000
+            runAsGroup: 100
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: bun
+              image: "oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643"
+              imagePullPolicy: IfNotPresent
+              command: ["cp", "/usr/local/bin/bun", "/opt/bun/bun"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: bun
+                  mountPath: /opt/bun
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 64Mi
+          containers:
+            - name: normalize
+              image: "linuxserver/ffmpeg:9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702"
+              imagePullPolicy: IfNotPresent
+              command:
+                - /opt/bun/bun
+                - /scripts/media-normalize.ts
+                - "/tv"
+              env:
+                - name: DRY_RUN
+                  value: "false"
+                - name: CONCURRENCY
+                  value: "2"
+                - name: MIN_AGE_MINUTES
+                  value: "60"
+                - name: EXCLUDE
+                  value: ""
+                - name: STATE_FILE
+                  value: "/tv/.media-normalize/state.jsonl"
+                - name: PLEX_URL
+                  value: "http://plex-plex-media-server.media.svc.cluster.local:32400"
+                - name: PLEX_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: "plex"
+                      key: "plex-token"
+                      optional: true
+                - name: ARR_APP
+                  value: "sonarr"
+                - name: ARR_URL
+                  value: "http://sonarr.media.svc.cluster.local:8989"
+                - name: ARR_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: "sonarr-api-key"
+                      key: "api-key"
+                - name: HOME
+                  value: /tmp
+                - name: BUN_RUNTIME_TRANSPILER_CACHE_PATH
+                  value: "0"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: bun
+                  mountPath: /opt/bun
+                  readOnly: true
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+                - name: library
+                  mountPath: "/tv"
+              resources:
+                limits:
+                  cpu: 4000m
+                  memory: 2Gi
+                requests:
+                  cpu: 500m
+                  memory: 512Mi
+          volumes:
+            - name: bun
+              emptyDir:
+                sizeLimit: 256Mi
+            - name: script
+              configMap:
+                name: sonarr-media-normalize
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: library
+              nfs:
+                server: "truenas.replaceme-domain.com"
+                path: "/mnt/storage/tv"
 
 ---
 # Source: sonarr-config/templates/release-policy-cronjob.yaml

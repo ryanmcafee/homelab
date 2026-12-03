@@ -48,6 +48,14 @@ spec:
             runAsGroup: {{ $container.runAsGroup | default 100 }}
           image:
             tag: {{ .Values.global.images.bun | quote }}
+        # The media-normalize backfill mounts the same library as Sonarr, so API and Plex paths match.
+        {{- $tv := default (dict) .Values.sonarr.persistence.tv }}
+        mediaNormalize:
+          library:
+            type: {{ $tv.type | default "emptyDir" | quote }}
+            server: {{ $tv.server | default "" | quote }}
+            path: {{ $tv.path | default "" | quote }}
+            mountPath: {{ $tv.mountPath | default "/tv" | quote }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ .Values.sonarr.namespace }}

@@ -190,3 +190,54 @@ sizePolicy:
     limits:
       cpu: 200m
       memory: 128Mi
+
+# Library backfill of files/media-normalize.ts (docs/runbooks/media-normalize.md):
+# a default AC3 track in front of non-AC3 default audio and .srt sidecars for
+# text subtitles. Suspended; run it with
+# kubectl -n media create job --from=cronjob/radarr-media-normalize <name>.
+# Reuses importSweep's app, URL and API key Secret for the queue check and
+# rescans; the parent Application passes the library volume.
+mediaNormalize:
+  enabled: true
+  suspend: true
+  schedule: "0 3 * * *"
+  # Plan and report only.
+  dryRun: false
+  concurrency: 2
+  # Skip files modified more recently (still importing or upgrading).
+  minAgeMinutes: 60
+  # Comma-separated path substrings to skip.
+  exclude: ""
+  activeDeadlineSeconds: 1209600
+  ttlSecondsAfterFinished: 604800
+  library:
+    type: emptyDir
+    server: ""
+    path: ""
+    mountPath: /movies
+  plex:
+    url: http://plex-plex-media-server.media.svc.cluster.local:32400
+    tokenSecret:
+      name: plex
+      key: plex-token
+  # The library owner: the NFS export maps writers to it, so replaced files keep 3000:100.
+  securityContext:
+    runAsUser: 3000
+    runAsGroup: 100
+  # Docker Hub linuxserver/ffmpeg: an ffmpeg with the ac3 encoder on Ubuntu (glibc, so Bun runs).
+  image:
+    repository: linuxserver/ffmpeg
+    tag: "9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702"
+    pullPolicy: IfNotPresent
+  # Bun copied into the ffmpeg image; the glibc build, not images.bun (alpine/musl).
+  bunImage:
+    repository: oven/bun
+    tag: "1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: 4000m
+      memory: 2Gi

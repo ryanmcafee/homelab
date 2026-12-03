@@ -3272,6 +3272,13 @@ spec:
             runAsGroup: 100
           image:
             tag: "1.4.5-alpine"
+        # The media-normalize backfill mounts the same library as Radarr, so API and Plex paths match.
+        mediaNormalize:
+          library:
+            type: "nfs"
+            server: "truenas.replaceme-domain.com"
+            path: "/mnt/storage/movies"
+            mountPath: "/movies"
   destination:
     server: https://kubernetes.default.svc
     namespace: media
@@ -3547,6 +3554,13 @@ spec:
             runAsGroup: 100
           image:
             tag: "1.4.5-alpine"
+        # The media-normalize backfill mounts the same library as Sonarr, so API and Plex paths match.
+        mediaNormalize:
+          library:
+            type: "nfs"
+            server: "truenas.replaceme-domain.com"
+            path: "/mnt/storage/tv"
+            mountPath: "/tv"
   destination:
     server: https://kubernetes.default.svc
     namespace: media

@@ -114,3 +114,24 @@ These need a new download; the script leaves them untouched and counts them as f
 | `locked` | Another run holds `.<name>.remux.tmp.<ext>`; stale after `LOCK_STALE_MINUTES` |
 | `closed caption extraction failed` | Captions are skipped for that file; audio and text subtitles still run |
 | `no free sidecar name` | 20 different sidecars already exist for one language |
+
+## Backfill
+
+`media/radarr-media-normalize` (`/movies`) and `media/sonarr-media-normalize` (`/tv`) are suspended
+CronJobs (`mediaNormalize` in `charts/{radarr,sonarr}-config/values.yaml`); they never run on a
+schedule. The pod runs as `3000:100` (the library owner) in `linuxserver/ffmpeg` with Bun copied in
+by an init container, mounts the library NFS export at the path Radarr/Sonarr and Plex use, checks
+the Radarr/Sonarr queue through `importSweep`'s API key Secret and refreshes Plex with the `plex`
+Secret's `plex-token`. Progress is kept in `<library>/.media-normalize/state.jsonl`, so a Job that
+is deleted or hits its deadline resumes where it stopped.
+
+```bash
+kubectl -n media create job --from=cronjob/radarr-media-normalize radarr-media-normalize-backfill
+kubectl -n media create job --from=cronjob/sonarr-media-normalize sonarr-media-normalize-backfill
+kubectl -n media logs -f job/radarr-media-normalize-backfill | jq -c 'select(.msg != "unchanged")'
+kubectl -n media delete job radarr-media-normalize-backfill   # stop; the next Job resumes
+```
+
+For a dry run, set `mediaNormalize.dryRun: true` in git first (or run the script with `--dry-run`
+in a one-off pod). `concurrency` (2) bounds parallel files; each remux reads and writes the whole
+file over NFS.
