@@ -90,16 +90,6 @@ and as a Sonarr/Radarr Custom Script (`sonarr_eventtype`/`radarr_eventtype`: `Do
 imported file in `QUEUE_DIR` and starts a detached `--drain` that processes the queue serially;
 `Test` exits 0).
 
-## Troubleshooting
-
-| Log | Meaning |
-|-----|---------|
-| `verification failed: ...` | The remux did not match; the original is untouched and the temp file removed |
-| `original changed during the remux` | Sonarr/Radarr replaced the file meanwhile; the next run retries |
-| `locked` | Another run holds `.<name>.remux.tmp.<ext>`; stale after `LOCK_STALE_MINUTES` |
-| `closed caption extraction failed` | Captions are skipped for that file; audio and text subtitles still run |
-| `no free sidecar name` | 20 different sidecars already exist for one language |
-
 ## Known library problems (dry run of 2026-12-03)
 
 These need a new download; the script leaves them untouched and counts them as failed:
@@ -114,3 +104,13 @@ These need a new download; the script leaves them untouched and counts them as f
 - Only 484 of the 1003 movie folders are Radarr movies. The others get no Radarr rescan (logged as
   `not managed by radarr`), no upgrades and no Bazarr subtitles, which follow Radarr's list; Plex
   still sees them. Importing them into Radarr (Library Import) fixes that.
+
+## Troubleshooting
+
+| Log | Meaning |
+|-----|---------|
+| `verification failed: ...` | The remux did not match; the original is untouched and the temp file removed |
+| `original changed during the remux` | Sonarr/Radarr replaced the file meanwhile; the next run retries |
+| `locked` | Another run holds `.<name>.remux.tmp.<ext>`; stale after `LOCK_STALE_MINUTES` |
+| `closed caption extraction failed` | Captions are skipped for that file; audio and text subtitles still run |
+| `no free sidecar name` | 20 different sidecars already exist for one language |
