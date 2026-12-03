@@ -1,0 +1,918 @@
+#!/usr/bin/env -S bun test
+/**
+ * Unit tests for charts/{sonarr,radarr}-config/files/media-normalize.ts. ffmpeg
+ * and ffprobe sit behind the Tools interface; the last tests run the real
+ * binaries on a generated clip when an ffmpeg with the ac3 encoder is on PATH.
+ *
+ *   bun test scripts/media-normalize_test.ts
+ */
+
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "bun:test";
+import {
+  type AudioPlan,
+  buildRemuxArgs,
+  containerFor,
+  type FileResult,
+  hookTarget,
+  main,
+  normalizeLanguage,
+  parseProbe,
+  planAudio,
+  planSubtitles,
+  type Probe,
+  processFile,
+  type RunContext,
+  readRunConfig,
+  type Stream,
+  sidecarPath,
+  summarize,
+  systemTools,
+  type Tools,
+  tempPathFor,
+  verifyRemux,
+  walkMedia,
+} from "../charts/sonarr-config/files/media-normalize.ts";
+import { assert, assertEquals } from "./lib/assert.ts";
+
+const stream = (overrides: Partial<Stream>): Stream => ({
+  index: 0,
+  type: "audio",
+  codec: "aac",
+  profile: "",
+  channels: 2,
+  language: "eng",
+  title: "",
+  tags: {},
+  isDefault: false,
+  forced: false,
+  hearingImpaired: false,
+  comment: false,
+  visualImpaired: false,
+  attachedPic: false,
+  closedCaptions: false,
+  width: 0,
+  height: 0,
+  frames: null,
+  ...overrides,
+});
+
+const video = (overrides: Partial<Stream> = {}): Stream =>
+  stream({
+    type: "video",
+    codec: "h264",
+    channels: 0,
+    width: 1920,
+    height: 1080,
+    ...overrides,
+  });
+
+const probeOf = (streams: Stream[], overrides: Partial<Probe> = {}): Probe => ({
+  formatName: "matroska,webm",
+  durationSeconds: 3600,
+  sizeBytes: 4_000_000_000,
+  streams: streams.map((s, index) => ({ ...s, index })),
+  ...overrides,
+});
+
+const addAc3 = (plan: AudioPlan) => {
+  if (plan.action !== "add-ac3") throw new Error(`expected add-ac3: ${plan}`);
+  return plan;
+};
+
+test("parseProbe reads streams, dispositions, tags and closed captions", () => {
+  const probe = parseProbe({
+    format: { format_name: "matroska,webm", duration: "42.5", size: "1000" },
+    streams: [
+      {
+        index: 0,
+        codec_type: "video",
+        codec_name: "h264",
+        width: 1920,
+        height: 1080,
+        closed_captions: 1,
+        nb_frames: "1020",
+        disposition: { default: 1, attached_pic: 0 },
+      },
+      {
+        index: 1,
+        codec_type: "audio",
+        codec_name: "dts",
+        profile: "DTS-HD MA",
+        channels: 6,
+        tags: { language: "eng", title: "DTS-HD MA 5.1", BPS: "1" },
+        disposition: { default: 1, comment: 0 },
+      },
+      {
+        index: 2,
+        codec_type: "subtitle",
+        codec_name: "subrip",
+        tags: { LANGUAGE: "spa" },
+        disposition: { forced: 1, hearing_impaired: 1 },
+      },
+    ],
+  });
+  assertEquals(probe.durationSeconds, 42.5);
+  assertEquals(probe.sizeBytes, 1000);
+  assertEquals(probe.streams.length, 3);
+  assertEquals(probe.streams[0].closedCaptions, true);
+  assertEquals(probe.streams[0].frames, 1020);
+  assertEquals(probe.streams[1].profile, "DTS-HD MA");
+  assertEquals(probe.streams[1].isDefault, true);
+  assertEquals(probe.streams[1].tags.BPS, "1");
+  assertEquals(probe.streams[2].language, "spa");
+  assertEquals(probe.streams[2].forced, true);
+  assertEquals(probe.streams[2].hearingImpaired, true);
+});
+
+test("parseProbe rejects output without streams", () => {
+  let message = "";
+  try {
+    parseProbe({ format: {} });
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error);
+  }
+  assert(message.includes("streams"), message);
+});
+
+test("planAudio leaves files whose default audio is ac3", () => {
+  const plan = planAudio(
+    probeOf([
+      video(),
+      stream({ codec: "ac3", channels: 6, isDefault: true }),
+      stream({ codec: "dts", channels: 6 }),
+    ]),
+  );
+  assertEquals(plan.action, "none");
+});
+
+test("planAudio falls back to the first track when none is default", () => {
+  assertEquals(
+    planAudio(probeOf([video(), stream({ codec: "ac3", channels: 2 })])).action,
+    "none",
+  );
+  const plan = addAc3(
+    planAudio(
+      probeOf([
+        video(),
+        stream({ codec: "eac3", channels: 6 }),
+        stream({ codec: "ac3", channels: 6 }),
+      ]),
+    ),
+  );
+  assertEquals(plan.sourceAudioIndex, 0);
+});
+
+test("planAudio encodes 5.1 at 640k from a surround default", () => {
+  const plan = addAc3(
+    planAudio(
+      probeOf([
+        video(),
+        stream({ codec: "dts", channels: 8, isDefault: true, language: "eng" }),
+      ]),
+    ),
+  );
+  assertEquals(plan.channels, 6);
+  assertEquals(plan.bitrate, "640k");
+  assertEquals(plan.sourceCodec, "dts");
+  assertEquals(plan.language, "eng");
+  assertEquals(plan.title, "Dolby Digital 5.1");
+});
+
+test("planAudio encodes stereo from a stereo or mono source", () => {
+  const plan = addAc3(
+    planAudio(probeOf([video(), stream({ codec: "aac", channels: 1 })])),
+  );
+  assertEquals(plan.channels, 2);
+  assertEquals(plan.bitrate, "256k");
+  assertEquals(plan.title, "Dolby Digital 2.0");
+});
+
+test("planAudio picks the best same-language non-commentary track", () => {
+  const plan = addAc3(
+    planAudio(
+      probeOf([
+        video(),
+        stream({ codec: "aac", channels: 2, isDefault: true, language: "eng" }),
+        stream({
+          codec: "truehd",
+          channels: 8,
+          language: "eng",
+          comment: true,
+        }),
+        stream({ codec: "dts", channels: 6, language: "fre" }),
+        stream({ codec: "eac3", channels: 6, language: "eng" }),
+        stream({
+          codec: "truehd",
+          channels: 6,
+          language: "eng",
+          title: "Director's Commentary",
+        }),
+        stream({ codec: "flac", channels: 6, language: "eng" }),
+      ]),
+    ),
+  );
+  assertEquals(plan.sourceCodec, "flac");
+  assertEquals(plan.sourceAudioIndex, 5);
+  assertEquals(plan.channels, 6);
+});
+
+test("planAudio prefers the lossless track of equal channels", () => {
+  const plan = addAc3(
+    planAudio(
+      probeOf([
+        video(),
+        stream({ codec: "dts", profile: "DTS", channels: 6, isDefault: true }),
+        stream({ codec: "dts", profile: "DTS-HD MA", channels: 6 }),
+      ]),
+    ),
+  );
+  assertEquals(plan.sourceAudioIndex, 1);
+});
+
+test("planAudio reports files without audio", () => {
+  assertEquals(planAudio(probeOf([video()])).action, "none");
+});
+
+test("planSubtitles keeps text streams and closed captions only", () => {
+  const jobs = planSubtitles(
+    probeOf([
+      video({ closedCaptions: true }),
+      stream({ type: "audio" }),
+      stream({ type: "subtitle", codec: "subrip", language: "eng" }),
+      stream({ type: "subtitle", codec: "hdmv_pgs_subtitle" }),
+      stream({ type: "subtitle", codec: "ass", language: "jpn", forced: true }),
+      stream({ type: "subtitle", codec: "dvd_subtitle" }),
+      stream({
+        type: "subtitle",
+        codec: "mov_text",
+        language: "",
+        title: "English SDH",
+      }),
+      stream({ type: "subtitle", codec: "webvtt", language: "ger" }),
+    ]),
+  );
+  assertEquals(
+    jobs.map((job) =>
+      job.kind === "stream"
+        ? `${job.subtitleIndex}:${job.language}:${job.forced}:${job.sdh}`
+        : `cc:${job.language}:${job.sdh}`,
+    ),
+    [
+      "0:eng:false:false",
+      "2:jpn:true:false",
+      "4:und:false:true",
+      "5:ger:false:false",
+      "cc:eng:true",
+    ],
+  );
+});
+
+test("normalizeLanguage keeps ISO codes and maps the rest to und", () => {
+  assertEquals(normalizeLanguage("ENG"), "eng");
+  assertEquals(normalizeLanguage("en-US"), "en");
+  assertEquals(normalizeLanguage(""), "und");
+  assertEquals(normalizeLanguage("english"), "und");
+});
+
+test("sidecarPath uses Plex naming and numbers duplicates before the language", () => {
+  const job = { language: "eng", forced: false, sdh: false };
+  assertEquals(
+    sidecarPath("/tv/Show/Season 1/Show.S01E01.mkv", job, 1),
+    "/tv/Show/Season 1/Show.S01E01.eng.srt",
+  );
+  assertEquals(
+    sidecarPath(
+      "/tv/Show/Season 1/Show.S01E01.mkv",
+      { language: "eng", forced: true, sdh: true },
+      1,
+    ),
+    "/tv/Show/Season 1/Show.S01E01.eng.forced.sdh.srt",
+  );
+  assertEquals(
+    sidecarPath("/movies/A (2000)/A (2000).mp4", job, 3),
+    "/movies/A (2000)/A (2000).3.eng.srt",
+  );
+});
+
+test("containerFor keeps the container and rejects what cannot hold ac3", () => {
+  assertEquals(containerFor("/a/b.mkv"), "matroska");
+  assertEquals(containerFor("/a/b.MP4"), "mp4");
+  assertEquals(containerFor("/a/b.m4v"), "mp4");
+  assertEquals(containerFor("/a/b.mov"), "mov");
+  assertEquals(containerFor("/a/b.avi"), "avi");
+  assertEquals(containerFor("/a/b.ts"), "mpegts");
+  assertEquals(containerFor("/a/b.webm"), null);
+  assertEquals(containerFor("/a/b.wmv"), null);
+});
+
+test("tempPathFor is hidden, in the same directory and keeps the extension", () => {
+  assertEquals(
+    tempPathFor("/tv/Show/ep.mkv"),
+    "/tv/Show/.ep.mkv.remux.tmp.mkv",
+  );
+  assertEquals(
+    tempPathFor("/movies/M/m.mp4"),
+    "/movies/M/.m.mp4.remux.tmp.mp4",
+  );
+});
+
+test("buildRemuxArgs puts the new ac3 first and keeps every original track", () => {
+  const probe = probeOf([
+    video(),
+    stream({
+      codec: "eac3",
+      channels: 6,
+      isDefault: true,
+      tags: {
+        language: "eng",
+        title: "DDP 5.1",
+        BPS: "640000",
+        "BPS-eng": "1",
+      },
+    }),
+    stream({ codec: "aac", channels: 2 }),
+    stream({ type: "subtitle", codec: "subrip" }),
+  ]);
+  const plan = addAc3(planAudio(probe));
+  const args = buildRemuxArgs("/in.mkv", "/out.mkv", probe, plan, "matroska");
+  const joined = args.join(" ");
+  assert(
+    joined.includes(
+      "-map 0:v? -map 0:a:0 -map 0:a -map 0:s? -map 0:t? -map_metadata 0 -map_chapters 0 -c copy",
+    ),
+    joined,
+  );
+  assert(
+    joined.includes(
+      "-c:a:0 ac3 -b:a:0 640k -ac:a:0 6 -ar:a:0 48000 -disposition:a:0 default",
+    ),
+    joined,
+  );
+  assert(joined.includes("-disposition:a:1 -default"), joined);
+  assert(joined.includes("-disposition:a:2 -default"), joined);
+  assert(joined.includes("-metadata:s:a:0 BPS="), joined);
+  assert(joined.includes("-metadata:s:a:0 BPS-eng="), joined);
+  assert(joined.includes("-metadata:s:a:0 language=eng"), joined);
+  assert(joined.includes("-metadata:s:a:0 title=Dolby Digital 5.1"), joined);
+  assert(joined.includes("-default_mode passthrough"), joined);
+  assertEquals(args.slice(-3), ["-f", "matroska", "/out.mkv"]);
+});
+
+test("buildRemuxArgs maps no attachments outside matroska and regenerates avi timestamps", () => {
+  const probe = probeOf([video(), stream({ codec: "mp3", channels: 2 })]);
+  const plan = addAc3(planAudio(probe));
+  const mp4 = buildRemuxArgs("/in.mp4", "/out.mp4", probe, plan, "mp4").join(
+    " ",
+  );
+  assert(!mp4.includes("0:t?"), mp4);
+  assert(!mp4.includes("default_mode"), mp4);
+  const avi = buildRemuxArgs("/in.avi", "/out.avi", probe, plan, "avi");
+  assertEquals(avi.indexOf("-fflags") < avi.indexOf("-i"), true);
+});
+
+const remuxed = (before: Probe, plan: AudioPlan): Probe => {
+  const audio = addAc3(plan);
+  const streams = before.streams.filter((s) => s.type !== "audio");
+  const originalAudio = before.streams
+    .filter((s) => s.type === "audio")
+    .map((s) => ({ ...s, isDefault: false }));
+  const newTrack = stream({
+    codec: "ac3",
+    channels: audio.channels,
+    isDefault: true,
+  });
+  const videos = streams.filter((s) => s.type === "video");
+  const rest = streams.filter((s) => s.type !== "video");
+  return {
+    ...before,
+    sizeBytes: before.sizeBytes + 100_000,
+    streams: [...videos, newTrack, ...originalAudio, ...rest].map(
+      (s, index) => ({ ...s, index }),
+    ),
+  };
+};
+
+test("verifyRemux accepts a faithful remux", () => {
+  const before = probeOf([
+    video(),
+    stream({ codec: "dts", channels: 6, isDefault: true }),
+    stream({ type: "subtitle", codec: "subrip" }),
+  ]);
+  const plan = planAudio(before);
+  assertEquals(verifyRemux(before, remuxed(before, plan), addAc3(plan)), []);
+});
+
+test("verifyRemux rejects duration, stream and size drift", () => {
+  const before = probeOf([
+    video(),
+    stream({ codec: "dts", channels: 6, isDefault: true }),
+    stream({ type: "subtitle", codec: "subrip" }),
+  ]);
+  const plan = addAc3(planAudio(before));
+  const good = remuxed(before, plan);
+  const problems = verifyRemux(
+    before,
+    {
+      ...good,
+      durationSeconds: 3599,
+      sizeBytes: 1000,
+      streams: good.streams
+        .filter((s) => s.type !== "subtitle")
+        .map((s) =>
+          s.type === "video" ? { ...s, codec: "hevc", height: 720 } : s,
+        ),
+    },
+    plan,
+  );
+  assertEquals(problems.length, 5, problems.join("; "));
+});
+
+test("verifyRemux rejects a missing or non-default ac3 track", () => {
+  const before = probeOf([
+    video(),
+    stream({ codec: "aac", channels: 2, isDefault: true }),
+  ]);
+  const plan = addAc3(planAudio(before));
+  const good = remuxed(before, plan);
+  const bad = {
+    ...good,
+    streams: good.streams.map((s) =>
+      s.type === "audio" ? { ...s, isDefault: s.codec === "aac" } : s,
+    ),
+  };
+  const problems = verifyRemux(before, bad, plan);
+  assert(
+    problems.some((p) => p.includes("default")),
+    problems.join("; "),
+  );
+});
+
+test("hookTarget reads Sonarr, Radarr and NZBGet environments", () => {
+  assertEquals(hookTarget({ sonarr_eventtype: "Test" }), { kind: "test" });
+  assertEquals(
+    hookTarget({
+      sonarr_eventtype: "Download",
+      sonarr_episodefile_path: "/tv/a.mkv",
+      sonarr_series_id: "7",
+    }),
+    { kind: "arr", app: "sonarr", path: "/tv/a.mkv", id: 7 },
+  );
+  assertEquals(
+    hookTarget({
+      radarr_eventtype: "Download",
+      radarr_moviefile_path: "/movies/m.mkv",
+      radarr_movie_id: "3",
+    }),
+    { kind: "arr", app: "radarr", path: "/movies/m.mkv", id: 3 },
+  );
+  assertEquals(hookTarget({ radarr_eventtype: "Grab" }), {
+    kind: "ignored",
+    event: "Grab",
+  });
+  assertEquals(
+    hookTarget({
+      NZBPP_DIRECTORY: "/downloads/x",
+      NZBPP_TOTALSTATUS: "SUCCESS",
+    }),
+    { kind: "nzbget", directory: "/downloads/x" },
+  );
+  assertEquals(
+    hookTarget({
+      NZBPP_DIRECTORY: "/downloads/x",
+      NZBPP_TOTALSTATUS: "FAILURE",
+    }),
+    { kind: "ignored", event: "nzbget FAILURE" },
+  );
+  assertEquals(hookTarget({}), null);
+});
+
+test("readRunConfig reads flags over environment with safe defaults", () => {
+  const config = readRunConfig(["--dry-run", "--concurrency", "3", "/tv"], {
+    MIN_AGE_MINUTES: "15",
+  });
+  if (config === "help") throw new Error("help");
+  assertEquals(config.dryRun, true);
+  assertEquals(config.concurrency, 3);
+  assertEquals(config.minAgeMinutes, 15);
+  assertEquals(config.paths, ["/tv"]);
+  assertEquals(config.ffmpeg, "ffmpeg");
+  assertEquals(readRunConfig(["--help"], {}), "help");
+});
+
+test("summarize counts by status, codec and skip reason", () => {
+  const results: FileResult[] = [
+    {
+      path: "a",
+      status: "remuxed",
+      sourceCodec: "dts",
+      sidecars: ["a.eng.srt"],
+      addedBytes: 10,
+    },
+    {
+      path: "b",
+      status: "planned",
+      sourceCodec: "dts",
+      sidecars: [],
+      addedBytes: 5,
+    },
+    { path: "c", status: "skipped", reason: "recently-modified", sidecars: [] },
+    { path: "d", status: "failed", reason: "boom", sidecars: [] },
+    { path: "e", status: "unchanged", sidecars: [] },
+  ];
+  const summary = summarize(results);
+  assertEquals(summary.files, 5);
+  assertEquals(summary.byStatus, {
+    remuxed: 1,
+    planned: 1,
+    skipped: 1,
+    failed: 1,
+    unchanged: 1,
+  });
+  assertEquals(summary.remuxBySourceCodec, { dts: 2 });
+  assertEquals(summary.skipReasons, { "recently-modified": 1 });
+  assertEquals(summary.sidecars, 1);
+  assertEquals(summary.addedBytes, 15);
+});
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
+const scratch = () => {
+  const dir = mkdtempSync(join(tmpdir(), "media-normalize-"));
+  dirs.push(dir);
+  return dir;
+};
+
+const silent = () => {};
+
+const context = (tools: Tools, overrides: Partial<RunContext> = {}) => {
+  const config = readRunConfig([], {});
+  if (config === "help") throw new Error("help");
+  const ctx: RunContext = {
+    config: { ...config, minAgeMinutes: 0 },
+    tools,
+    log: silent,
+    isBusy: async () => null,
+    afterChange: async () => {},
+    state: null,
+    ...overrides,
+  };
+  return ctx;
+};
+
+const fakeTools = (
+  probes: Map<string, Probe>,
+  onFfmpeg: (args: string[]) => void,
+): Tools => ({
+  probe: async (path) => {
+    const probe = probes.get(path);
+    if (!probe) throw new Error(`no probe for ${path}`);
+    return probe;
+  },
+  ffmpeg: async (args) => onFfmpeg(args),
+});
+
+test("processFile remuxes, verifies and renames over the original", async () => {
+  const dir = scratch();
+  const media = join(dir, "Show.S01E01.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([
+    video(),
+    stream({ codec: "eac3", channels: 6, isDefault: true }),
+  ]);
+  const probes = new Map([[media, before]]);
+  const tmp = tempPathFor(media);
+  const tools = fakeTools(probes, (args) => {
+    const out = args[args.length - 1];
+    writeFileSync(out, "remuxed");
+    probes.set(out, remuxed(before, planAudio(before)));
+  });
+  const changed: string[] = [];
+  const result = await processFile(
+    media,
+    context(tools, {
+      afterChange: async (path) => {
+        changed.push(path);
+      },
+    }),
+  );
+  assertEquals(result.status, "remuxed", result.reason);
+  assertEquals(readFileSync(media, "utf8"), "remuxed");
+  assertEquals(readdirSync(dir), ["Show.S01E01.mkv"]);
+  assertEquals(changed, [media]);
+  assertEquals(tmp.startsWith(join(dir, ".")), true);
+});
+
+test("processFile keeps the original when verification fails", async () => {
+  const dir = scratch();
+  const media = join(dir, "movie.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([
+    video(),
+    stream({ codec: "dts", channels: 6, isDefault: true }),
+  ]);
+  const probes = new Map([[media, before]]);
+  const tools = fakeTools(probes, (args) => {
+    const out = args[args.length - 1];
+    writeFileSync(out, "short");
+    probes.set(out, { ...before, durationSeconds: 100 });
+  });
+  const result = await processFile(media, context(tools));
+  assertEquals(result.status, "failed");
+  assertEquals(readFileSync(media, "utf8"), "original");
+  assertEquals(readdirSync(dir), ["movie.mkv"]);
+});
+
+test("processFile keeps the original when ffmpeg fails", async () => {
+  const dir = scratch();
+  const media = join(dir, "movie.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([
+    video(),
+    stream({ codec: "dts", channels: 6, isDefault: true }),
+  ]);
+  const tools = fakeTools(new Map([[media, before]]), () => {
+    throw new Error("ffmpeg exited 1");
+  });
+  const result = await processFile(media, context(tools));
+  assertEquals(result.status, "failed");
+  assertEquals(result.reason?.includes("ffmpeg exited 1"), true);
+  assertEquals(readdirSync(dir), ["movie.mkv"]);
+});
+
+test("processFile skips recent, busy, locked and unsupported files", async () => {
+  const dir = scratch();
+  const media = join(dir, "movie.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([video(), stream({ codec: "dts", isDefault: true })]);
+  const tools = fakeTools(new Map([[media, before]]), () => {
+    throw new Error("must not run");
+  });
+  const recent = context(tools);
+  recent.config = { ...recent.config, minAgeMinutes: 30 };
+  assertEquals((await processFile(media, recent)).reason, "recently-modified");
+
+  const busy = context(tools, { isBusy: async () => "plex-session" });
+  assertEquals((await processFile(media, busy)).reason, "plex-session");
+
+  writeFileSync(tempPathFor(media), "");
+  assertEquals((await processFile(media, context(tools))).reason, "locked");
+
+  const webm = join(dir, "clip.webm");
+  writeFileSync(webm, "x");
+  assertEquals(
+    (await processFile(webm, context(tools))).reason,
+    "unsupported-container",
+  );
+});
+
+test("processFile clears a stale lock and proceeds", async () => {
+  const dir = scratch();
+  const media = join(dir, "movie.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([video(), stream({ codec: "ac3", isDefault: true })]);
+  const tools = fakeTools(new Map([[media, before]]), () => {});
+  const lock = tempPathFor(media);
+  writeFileSync(lock, "partial");
+  const old = new Date(Date.now() - 24 * 3600 * 1000);
+  utimesSync(lock, old, old);
+  const result = await processFile(media, context(tools));
+  assertEquals(result.status, "unchanged");
+  assertEquals(readdirSync(dir), ["movie.mkv"]);
+});
+
+test("processFile dry run plans without writing", async () => {
+  const dir = scratch();
+  const media = join(dir, "movie.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([
+    video(),
+    stream({ codec: "truehd", channels: 8, isDefault: true }),
+    stream({ type: "subtitle", codec: "subrip" }),
+  ]);
+  const tools = fakeTools(new Map([[media, before]]), () => {
+    throw new Error("must not run");
+  });
+  const ctx = context(tools);
+  ctx.config = { ...ctx.config, dryRun: true };
+  const result = await processFile(media, ctx);
+  assertEquals(result.status, "planned");
+  assertEquals(result.sourceCodec, "truehd");
+  assertEquals(result.sidecars, [join(dir, "movie.eng.srt")]);
+  assertEquals(result.addedBytes, 288_000_000);
+  assertEquals(readdirSync(dir), ["movie.mkv"]);
+});
+
+test("processFile writes sidecars without overwriting a different one", async () => {
+  const dir = scratch();
+  const media = join(dir, "ep.mkv");
+  writeFileSync(media, "original");
+  writeFileSync(join(dir, "ep.eng.srt"), "someone else's");
+  const before = probeOf([
+    video(),
+    stream({ codec: "ac3", isDefault: true }),
+    stream({ type: "subtitle", codec: "subrip", language: "eng" }),
+    stream({ type: "subtitle", codec: "subrip", language: "eng" }),
+  ]);
+  const tools = fakeTools(new Map([[media, before]]), (args) => {
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === "-map" && args[i + 1].startsWith("0:s:")) {
+        const out = args[i + 6];
+        writeFileSync(out, `track ${args[i + 1]}`);
+      }
+    }
+  });
+  const first = await processFile(media, context(tools));
+  assertEquals(first.status, "unchanged", first.reason);
+  assertEquals(first.sidecars, [
+    join(dir, "ep.2.eng.srt"),
+    join(dir, "ep.3.eng.srt"),
+  ]);
+  assertEquals(readFileSync(join(dir, "ep.eng.srt"), "utf8"), "someone else's");
+  assertEquals(readFileSync(join(dir, "ep.2.eng.srt"), "utf8"), "track 0:s:0");
+  assertEquals(readFileSync(join(dir, "ep.3.eng.srt"), "utf8"), "track 0:s:1");
+
+  const second = await processFile(media, context(tools));
+  assertEquals(second.sidecars, []);
+  assertEquals(readdirSync(dir).sort(), [
+    "ep.2.eng.srt",
+    "ep.3.eng.srt",
+    "ep.eng.srt",
+    "ep.mkv",
+  ]);
+});
+
+test("processFile skips a file the state store already recorded", async () => {
+  const dir = scratch();
+  const media = join(dir, "ep.mkv");
+  writeFileSync(media, "original");
+  const tools = fakeTools(new Map(), () => {});
+  const stat = statSync(media);
+  const ctx = context(tools, {
+    state: {
+      seen: () => true,
+      record: async () => {},
+    },
+  });
+  assertEquals(stat.size > 0, true);
+  assertEquals((await processFile(media, ctx)).reason, "already-processed");
+});
+
+test("walkMedia lists video files and skips hidden entries", async () => {
+  const dir = scratch();
+  mkdirSync(join(dir, "Show", "Season 1"), { recursive: true });
+  mkdirSync(join(dir, ".hidden"));
+  writeFileSync(join(dir, "Show", "Season 1", "a.mkv"), "");
+  writeFileSync(join(dir, "Show", "Season 1", "a.eng.srt"), "");
+  writeFileSync(join(dir, "Show", "Season 1", ".a.mkv.orig"), "");
+  writeFileSync(join(dir, ".hidden", "b.mkv"), "");
+  writeFileSync(join(dir, "c.webm"), "");
+  const found: string[] = [];
+  for await (const path of walkMedia(dir)) found.push(path);
+  assertEquals(found.sort(), [
+    join(dir, "Show", "Season 1", "a.mkv"),
+    join(dir, "c.webm"),
+  ]);
+});
+
+test("main --help prints usage", async () => {
+  assertEquals(await main(["--help"], {}), 0);
+});
+
+test("the Sonarr and Radarr chart copies are identical", () => {
+  const read = (chart: string) =>
+    readFileSync(
+      new URL(`../charts/${chart}/files/media-normalize.ts`, import.meta.url),
+      "utf8",
+    );
+  assertEquals(read("radarr-config"), read("sonarr-config"));
+});
+
+const hasAc3Encoder = (() => {
+  const result = Bun.spawnSync(["ffmpeg", "-hide_banner", "-encoders"], {
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  return result.success && result.stdout.toString().includes(" ac3 ");
+})();
+
+const makeClip = (path: string, container: string) => {
+  const srt = `${path}.src.srt`;
+  writeFileSync(
+    srt,
+    "1\n00:00:00,500 --> 00:00:01,500\nHello\n\n2\n00:00:02,000 --> 00:00:03,000\nWorld\n",
+  );
+  const subtitleCodec = container === "mp4" ? "mov_text" : "srt";
+  const result = Bun.spawnSync(
+    [
+      "ffmpeg",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc=size=320x240:rate=24:duration=4",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=4:sample_rate=48000",
+      "-i",
+      srt,
+      "-filter_complex",
+      "[1:a]pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0[a6]",
+      "-map",
+      "0:v",
+      "-map",
+      "[a6]",
+      "-map",
+      "1:a",
+      "-map",
+      "2:s",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-c:a:0",
+      "eac3",
+      "-c:a:1",
+      "aac",
+      "-c:s",
+      subtitleCodec,
+      "-metadata:s:a:0",
+      "language=eng",
+      "-metadata:s:s:0",
+      "language=eng",
+      "-disposition:a:0",
+      "default",
+      "-disposition:a:1",
+      "comment",
+      path,
+    ],
+    { stderr: "pipe" },
+  );
+  rmSync(srt);
+  if (!result.success) throw new Error(result.stderr.toString());
+};
+
+for (const [container, extension] of [
+  ["matroska", "mkv"],
+  ["mp4", "mp4"],
+]) {
+  test.skipIf(!hasAc3Encoder)(
+    `real ffmpeg: ${container} gets a default ac3 5.1 and an srt sidecar`,
+    async () => {
+      const dir = scratch();
+      const media = join(dir, `Clip.${extension}`);
+      makeClip(media, container);
+      const before = await systemTools("ffmpeg", "ffprobe").probe(media);
+      const result = await processFile(
+        media,
+        context(systemTools("ffmpeg", "ffprobe")),
+      );
+      assertEquals(result.status, "remuxed", result.reason);
+      const after = await systemTools("ffmpeg", "ffprobe").probe(media);
+      const audio = after.streams.filter((s) => s.type === "audio");
+      assertEquals(
+        audio.map((s) => `${s.codec}:${s.channels}:${s.isDefault}`),
+        ["ac3:6:true", "eac3:6:false", "aac:1:false"],
+      );
+      assertEquals(audio[2].comment, true);
+      assertEquals(
+        after.streams.filter((s) => s.type === "subtitle").length,
+        before.streams.filter((s) => s.type === "subtitle").length,
+      );
+      assertEquals(result.sidecars, [join(dir, "Clip.eng.srt")]);
+      assert(
+        readFileSync(join(dir, "Clip.eng.srt"), "utf8").includes("World"),
+        "sidecar text",
+      );
+      const again = await processFile(
+        media,
+        context(systemTools("ffmpeg", "ffprobe")),
+      );
+      assertEquals(again.status, "unchanged");
+      assertEquals(again.sidecars, []);
+      assertEquals(readdirSync(dir).sort(), [
+        "Clip.eng.srt",
+        `Clip.${extension}`,
+      ]);
+    },
+  );
+}
