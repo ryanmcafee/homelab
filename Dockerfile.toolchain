@@ -30,8 +30,13 @@ RUN set -eu; fixture="$(mktemp -d)"; \
       fi; \
       echo "Negative fixture passed: real mise rejected missing pipx backend (exit $result)"); \
     rm -rf "$fixture"
-RUN mise trust && mise install -y
-RUN mise exec -- task install-tools && \
+# Authenticated GitHub API calls avoid the shared runner IP's anonymous rate limit.
+RUN --mount=type=secret,id=github_token,required=false \
+    MISE_GITHUB_TOKEN="$(cat /run/secrets/github_token 2>/dev/null || true)" && export MISE_GITHUB_TOKEN && \
+    mise trust && mise install -y
+RUN --mount=type=secret,id=github_token,required=false \
+    MISE_GITHUB_TOKEN="$(cat /run/secrets/github_token 2>/dev/null || true)" && export MISE_GITHUB_TOKEN && \
+    mise exec -- task install-tools && \
     missing="$(mise ls --missing)" && \
     if [ -n "$missing" ]; then printf 'Tools still missing:\n%s\n' "$missing" >&2; exit 1; fi
 RUN mise exec -- task toolchain:policy

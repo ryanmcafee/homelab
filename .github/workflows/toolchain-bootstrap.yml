@@ -50,6 +50,8 @@ jobs:
       # Keep repository-controlled mise and Task execution inside Docker.
       - name: Install every tool and exercise setup on a fresh machine
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
-          git archive HEAD | docker build --no-cache --platform linux/amd64 --progress plain -f Dockerfile.toolchain -
+          git archive HEAD | docker build --secret id=github_token,env=GITHUB_TOKEN --no-cache --platform linux/amd64 --progress plain -f Dockerfile.toolchain -

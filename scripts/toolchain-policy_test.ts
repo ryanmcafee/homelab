@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { parse, stringify } from "./lib/yaml.ts";
-import { checkBoundary } from "./toolchain-policy";
+import { checkBoundary, githubExpression } from "./toolchain-policy";
+
+const workflowToken = `GITHUB_TOKEN: ${githubExpression("github.token")}`;
 
 const workflow = readFileSync(
   new URL("../.github/workflows/toolchain-bootstrap.yml", import.meta.url),
@@ -34,7 +36,7 @@ const mutations: [string, (text: string) => string][] = [
     "old host Task step",
     (s) =>
       s.replace(
-        "git archive HEAD | docker build --no-cache --platform linux/amd64 --progress plain -f Dockerfile.toolchain -",
+        "git archive HEAD | docker build --secret id=github_token,env=GITHUB_TOKEN --no-cache --platform linux/amd64 --progress plain -f Dockerfile.toolchain -",
         "task toolchain:check",
       ),
   ],
@@ -48,45 +50,42 @@ const mutations: [string, (text: string) => string][] = [
   ],
   [
     "secret forwarding",
-    (s) =>
-      s.replace(
-        "docker build --no-cache",
-        "docker build --secret id=example --no-cache",
-      ),
+    (s) => s.replace(" --no-cache", " --secret id=example --no-cache"),
   ],
   [
     "socket mount",
-    (s) =>
-      s.replace(
-        "docker build --no-cache",
-        "docker build --mount /var/run/docker.sock --no-cache",
-      ),
+    (s) => s.replace(" --no-cache", " --mount /var/run/docker.sock --no-cache"),
   ],
   [
     "SSH forwarding",
-    (s) =>
-      s.replace(
-        "docker build --no-cache",
-        "docker build --ssh default --no-cache",
-      ),
+    (s) => s.replace(" --no-cache", " --ssh default --no-cache"),
   ],
   [
     "host network",
-    (s) =>
-      s.replace(
-        "docker build --no-cache",
-        "docker build --network host --no-cache",
-      ),
+    (s) => s.replace(" --no-cache", " --network host --no-cache"),
   ],
   [
     "build credential argument",
-    (s) =>
-      s.replace(
-        "docker build --no-cache",
-        "docker build --build-arg TOKEN=sentinel --no-cache",
-      ),
+    (s) => s.replace(" --no-cache", " --build-arg TOKEN=sentinel --no-cache"),
   ],
   ["no pipefail", (s) => s.replace("set -o pipefail", "set +o pipefail")],
+  [
+    "repository secret as build token",
+    (s) =>
+      s.replace(
+        githubExpression("github.token"),
+        githubExpression("secrets.HOMELAB_BOT_TOKEN"),
+      ),
+  ],
+  [
+    "extra build step environment",
+    (s) =>
+      s.replace(workflowToken, `${workflowToken}\n          EXTRA: sentinel`),
+  ],
+  [
+    "token secret dropped from the build",
+    (s) => s.replace("--secret id=github_token,env=GITHUB_TOKEN ", ""),
+  ],
   [
     "workflow token environment",
     (s) => `${s}\nenv:\n  TOKEN: harmless-sentinel\n`,
@@ -138,6 +137,16 @@ for (const [name, mutate] of [
   [
     "secret mount",
     (s: string) => `${s}\nRUN --mount=type=secret,id=sentinel true\n`,
+  ],
+  [
+    "required token mount",
+    (s: string) =>
+      `${s}\nRUN --mount=type=secret,id=github_token,required=true true\n`,
+  ],
+  [
+    "token mount beside another mount",
+    (s: string) =>
+      `${s}\nRUN --mount=type=secret,id=github_token,required=false --mount=type=ssh true\n`,
   ],
 ] as const) {
   test(`reject Dockerfile ${name}`, () => {
