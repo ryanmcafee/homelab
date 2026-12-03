@@ -1477,6 +1477,45 @@ spec:
 
 ---
 # Source: applications/templates/bazarr.yaml
+# Bazarr Config: the opensubtitles.com account and the CronJob that keeps Bazarr's settings.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bazarr-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "15"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ryanmcafee/homelab.git
+    targetRevision: main
+    path: charts/bazarr-config
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-localdev.yaml
+      valuesObject:
+        opensubtitles:
+          onePasswordItemPath: ""
+        settings:
+          sonarrApiKeySecret: ""
+          radarrApiKeySecret: ""
+          image:
+            tag: "1.4.5-alpine"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: media
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - SkipDryRunOnMissingResource=true
+
+---
+# Source: applications/templates/bazarr.yaml
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -1496,15 +1535,64 @@ spec:
       releaseName: bazarr
       values: |
         TZ: America/New_York
+        bunGlibcImage:
+          pullPolicy: IfNotPresent
+          repository: oven/bun
+          tag: 1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
+        ffmpegImage:
+          pullPolicy: IfNotPresent
+          repository: linuxserver/ffmpeg
+          tag: 9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702
         persistence:
           config:
             enabled: true
             size: 1Gi
             storageClass: local-path
+          media-normalize:
+            enabled: true
+            expandObjectName: false
+            objectName: sonarr-media-normalize
+            optional: true
+            targetSelector:
+              main:
+                install-ffmpeg:
+                  mountPath: /scripts
+                  readOnly: true
+                main:
+                  mountPath: /media-normalize
+                  readOnly: true
+            type: configmap
+          media-tools:
+            enabled: true
+            size: 1Gi
+            targetSelector:
+              main:
+                install-bun:
+                  mountPath: /opt/media-tools
+                install-ffmpeg:
+                  mountPath: /opt/media-tools
+                main:
+                  mountPath: /opt/media-tools
+                  readOnly: true
+            type: emptyDir
           movies:
             enabled: true
             mountPath: /movies
             type: emptyDir
+          plex-token:
+            enabled: true
+            expandObjectName: false
+            items:
+            - key: plex-token
+              path: plex-token
+            objectName: plex
+            optional: true
+            targetSelector:
+              main:
+                main:
+                  mountPath: /plex
+                  readOnly: true
+            type: secret
           tv:
             enabled: true
             mountPath: /tv
@@ -1536,6 +1624,15 @@ spec:
             podSpec:
               containers:
                 main:
+                  env:
+                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+                    FFMPEG: /opt/media-tools/bin/ffmpeg
+                    FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
+                    FFPROBE: /opt/media-tools/bin/ffprobe
+                    LOG_FILE: /config/log/media-normalize.log
+                    PLEX_TOKEN_FILE: /plex/plex-token
+                    PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
+                    QUEUE_DIR: /config/media-normalize/queue
                   resources:
                     limits:
                       cpu: 500m
@@ -1543,6 +1640,26 @@ spec:
                     requests:
                       cpu: 100m
                       memory: 128Mi
+              initContainers:
+                install-bun:
+                  command:
+                  - cp
+                  - /usr/local/bin/bun
+                  - /opt/media-tools/bun
+                  enabled: true
+                  imageSelector: bunGlibcImage
+                  type: init
+                install-ffmpeg:
+                  command:
+                  - /opt/media-tools/bun
+                  - /scripts/media-normalize.ts
+                  - --bundle-ffmpeg
+                  - /opt/media-tools
+                  enabled: true
+                  env:
+                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+                  imageSelector: ffmpegImage
+                  type: init
               nodeSelector:
                 kubernetes.io/arch: ""
   destination:

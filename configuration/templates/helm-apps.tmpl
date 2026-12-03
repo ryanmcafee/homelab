@@ -1879,6 +1879,16 @@ bazarr:
 
   # ArgoCD source: repoURL (no oci:// scheme for OCI registries), chart name and
   # version. configuration/versions.yaml charts.bazarr is the only place to bump it.
+  # bazarr-config: the opensubtitles.com account item (empty renders none) and the
+  # arr API key Secrets sonarr-config and radarr-config render from 1Password.
+  opensubtitlesItemPath: "{{ if $onepassword }}{{ .Values.OPENSUBTITLES_1P_PATH.Value }}{{ end }}"
+  sonarrApiKeySecret: "{{ if $onepassword }}sonarr-api-key{{ end }}"
+  radarrApiKeySecret: "{{ if $onepassword }}radarr-api-key{{ end }}"
+
+  # Init containers a preview drops: they need a child chart's ConfigMap, which previews do not deploy.
+  previewDisabledInitContainers:
+    - install-ffmpeg
+
   chart:
     name: bazarr
     repo: oci.trueforge.org/truecharts
@@ -1898,8 +1908,39 @@ bazarr:
           nodeSelector:
             kubernetes.io/arch: ""
 {{- end }}
+          # media-normalize post-processing hook: glibc Bun, then ffmpeg with its libraries and loader.
+          initContainers:
+            install-bun:
+              enabled: true
+              type: init
+              imageSelector: bunGlibcImage
+              command:
+                - cp
+                - /usr/local/bin/bun
+                - /opt/media-tools/bun
+            install-ffmpeg:
+              enabled: true
+              type: init
+              imageSelector: ffmpegImage
+              command:
+                - /opt/media-tools/bun
+                - /scripts/media-normalize.ts
+                - --bundle-ffmpeg
+                - /opt/media-tools
+              env:
+                BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
           containers:
             main:
+              # Read by media-normalize.ts --queue, which Bazarr runs after each subtitle download.
+              env:
+                FFMPEG: /opt/media-tools/bin/ffmpeg
+                FFPROBE: /opt/media-tools/bin/ffprobe
+                FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
+                PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
+                PLEX_TOKEN_FILE: /plex/plex-token
+                QUEUE_DIR: /config/media-normalize/queue
+                LOG_FILE: /config/log/media-normalize.log
+                BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
               resources:
                 requests:
                   cpu: 100m
@@ -1933,6 +1974,56 @@ bazarr:
         type: emptyDir
 {{- end }}
         mountPath: /movies
+      media-tools:
+        enabled: true
+        type: emptyDir
+        size: 1Gi
+        targetSelector:
+          main:
+            main:
+              mountPath: /opt/media-tools
+              readOnly: true
+            install-bun:
+              mountPath: /opt/media-tools
+            install-ffmpeg:
+              mountPath: /opt/media-tools
+      # sonarr-config's copy of media-normalize.ts and the plex Secret; optional because previews and localdev lack them.
+      media-normalize:
+        enabled: true
+        type: configmap
+        objectName: sonarr-media-normalize
+        expandObjectName: false
+        optional: true
+        targetSelector:
+          main:
+            main:
+              mountPath: /media-normalize
+              readOnly: true
+            install-ffmpeg:
+              mountPath: /scripts
+              readOnly: true
+      plex-token:
+        enabled: true
+        type: secret
+        objectName: plex
+        expandObjectName: false
+        optional: true
+        items:
+          - key: plex-token
+            path: plex-token
+        targetSelector:
+          main:
+            main:
+              mountPath: /plex
+              readOnly: true
+    bunGlibcImage:
+      repository: oven/bun
+      tag: "{{ index .Versions.Images "bun-glibc" }}"
+      pullPolicy: IfNotPresent
+    ffmpegImage:
+      repository: linuxserver/ffmpeg
+      tag: "{{ index .Versions.Images "ffmpeg" }}"
+      pullPolicy: IfNotPresent
     route:
       main:
         enabled: true

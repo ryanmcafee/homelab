@@ -28,8 +28,47 @@ media user (`MEDIA_APP_UID`/`MEDIA_APP_GID`); the exports map its writes to the 
 Its config lives on a 1Gi iSCSI volume (`/config/config/config.yaml`). The UI is at
 `BAZARR_HOSTNAME` on the internal gateway.
 
-This Application only deploys Bazarr. Its providers, Sonarr/Radarr connections, language profile and
-the post-processing hook are set by `charts/bazarr-config` (next change in this series).
+## Configuration (charts/bazarr-config)
+
+Bazarr reads every setting from its own `config.yaml` and has no environment overrides, so the
+CronJob `media/bazarr-settings` (hourly at :37, `files/bazarr-settings.ts`, tests in
+`scripts/bazarr-settings_test.ts`) applies them through Bazarr's API, reading Bazarr's API key from
+its config volume on Bazarr's node. A compliant Bazarr gets no write. It keeps:
+
+- Sonarr and Radarr connected through their in-cluster Services with the `sonarr-api-key` and
+  `radarr-api-key` Secrets the config charts render from 1Password.
+- The opensubtitles.com provider enabled (other providers are kept) with the account from the
+  `opensubtitles` Secret.
+- English enabled, a language profile `English` (created once, other profiles kept) as the default
+  for new series and movies, and assigned to every series and movie that has no profile.
+- Post-processing on: after each download Bazarr runs
+  `/opt/media-tools/bun /media-normalize/media-normalize.ts --queue {{episode}}`, which queues the
+  media file for a detached drain in Bazarr's pod. That run strips the file's PGS/VobSub track now
+  that an `.en.srt` exists and refreshes Plex (docs/runbooks/media-normalize.md). The Bazarr pod
+  gets the script (sonarr-config's `sonarr-media-normalize` ConfigMap), Bun and an ffmpeg bundle
+  from the same init containers as NZBGet, Sonarr and Radarr; output goes to
+  `/config/log/media-normalize.log`.
+
+## OpenSubtitles account (manual, once)
+
+The legacy opensubtitles.org XML-RPC API stopped issuing new user agents on 2022-06-15
+(https://www.filebot.net/forums/viewtopic.php?p=61644). OpenSubtitles' own help describes the REST
+API at api.opensubtitles.com as its replacement (https://opensubtitles.tawk.help/article/about-the-api);
+it serves the same subtitle database. Bazarr's `opensubtitlescom` provider uses that API with
+Bazarr's own API key (`bazarr/app/get_providers.py`), so only an account is needed:
+
+1. Create an account at https://www.opensubtitles.com (VIP raises the daily download limit; a free
+   account gets a small daily quota, https://opensubtitles.tawk.help/article/getting-started).
+2. Create the 1Password item `opensubtitles` in the `homelab` vault (`OPENSUBTITLES_1P_PATH`)
+   with the fields `username` and `password`.
+3. The operator renders the `opensubtitles` Secret and the next `bazarr-settings` run enables the
+   provider. Until then the job logs `no opensubtitles.com account` and fails.
+
+```bash
+kubectl -n media create job --from=cronjob/bazarr-settings bazarr-settings-now
+kubectl -n media logs job/bazarr-settings-now
+kubectl -n media exec deploy/bazarr -c bazarr -- tail -f /config/log/media-normalize.log
+```
 
 ## Verify
 

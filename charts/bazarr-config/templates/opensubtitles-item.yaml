@@ -1,0 +1,15 @@
+{{- with .Values.opensubtitles }}
+{{- if .onePasswordItemPath }}
+# Bazarr's opensubtitles.com account: fields username and password.
+apiVersion: onepassword.com/v1
+kind: OnePasswordItem
+metadata:
+  name: {{ .secretName }}
+  namespace: {{ $.Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: bazarr
+    app.kubernetes.io/component: opensubtitles
+spec:
+  itemPath: {{ .onePasswordItemPath | quote }}
+{{- end }}
+{{- end }}

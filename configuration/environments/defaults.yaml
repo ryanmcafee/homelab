@@ -44,6 +44,7 @@ DUCKDNS_1P_PATH: vaults/homelab/items/duckdns
 SONARR_1P_PATH: vaults/homelab/items/sonarr
 RADARR_1P_PATH: vaults/homelab/items/radarr
 PLEX_1P_PATH: vaults/homelab/items/plex
+OPENSUBTITLES_1P_PATH: vaults/homelab/items/opensubtitles
 RENOVATE_1P_PATH: vaults/homelab/items/renovate
 ARGOCD_NOTIFICATIONS_GITHUB_1P_PATH: vaults/homelab/items/argocd-notifications-github
 HOMELAB_ENVIRONMENT_CONFIG_1P_PATH: vaults/homelab/items/homelab-environment-config

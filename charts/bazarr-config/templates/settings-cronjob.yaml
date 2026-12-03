@@ -1,0 +1,140 @@
+{{- with .Values.settings }}
+{{- if .enabled }}
+{{- $script := $.Files.Get "files/bazarr-settings.ts" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bazarr-settings
+  namespace: {{ $.Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: bazarr
+    app.kubernetes.io/component: settings
+data:
+  bazarr-settings.ts: |-
+    {{- $script | nindent 4 }}
+---
+# Keeps Bazarr's connections, provider, language profile and post-processing (files/bazarr-settings.ts).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: bazarr-settings
+  namespace: {{ $.Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: bazarr
+    app.kubernetes.io/component: settings
+spec:
+  schedule: {{ .schedule | quote }}
+  {{- with .timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: {{ .ttlSecondsAfterFinished }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: bazarr
+            app.kubernetes.io/component: settings
+          annotations:
+            checksum/script: {{ $script | sha256sum }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ .securityContext.runAsUser }}
+            runAsGroup: {{ .securityContext.runAsGroup }}
+            fsGroup: {{ .securityContext.runAsGroup }}
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          # Bazarr's config claim is ReadWriteOnce: share the node Bazarr runs on.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      {{- toYaml .appPodLabels | nindent 22 }}
+          containers:
+            - name: settings
+              image: "{{ .image.repository }}:{{ .image.tag }}"
+              imagePullPolicy: {{ .image.pullPolicy }}
+              command: ["bun", "/scripts/bazarr-settings.ts"]
+              env:
+                - name: BAZARR_URL
+                  value: {{ .url | quote }}
+                - name: BAZARR_CONFIG
+                  value: /bazarr-config/config/config.yaml
+                - name: DRY_RUN
+                  value: {{ .dryRun | toString | quote }}
+                - name: LANGUAGE
+                  value: {{ .language | quote }}
+                - name: PROFILE_NAME
+                  value: {{ .profileName | quote }}
+                {{- with .sonarrApiKeySecret }}
+                - name: SONARR_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ . | quote }}
+                      key: api-key
+                      optional: true
+                {{- end }}
+                {{- with .radarrApiKeySecret }}
+                - name: RADARR_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ . | quote }}
+                      key: api-key
+                      optional: true
+                {{- end }}
+                - name: OPENSUBTITLES_USERNAME
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $.Values.opensubtitles.secretName | quote }}
+                      key: username
+                      optional: true
+                - name: OPENSUBTITLES_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $.Values.opensubtitles.secretName | quote }}
+                      key: password
+                      optional: true
+                - name: BUN_RUNTIME_TRANSPILER_CACHE_PATH
+                  value: "0"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+                - name: bazarr-config
+                  mountPath: /bazarr-config
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                {{- toYaml .resources | nindent 16 }}
+          volumes:
+            - name: script
+              configMap:
+                name: bazarr-settings
+            - name: bazarr-config
+              persistentVolumeClaim:
+                claimName: {{ .configClaim | quote }}
+                readOnly: true
+            - name: tmp
+              emptyDir:
+                sizeLimit: 16Mi
+{{- end }}
+{{- end }}

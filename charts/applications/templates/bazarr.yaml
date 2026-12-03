@@ -19,13 +19,60 @@ fresh storage.
 {{- $values = omit $values "persistence" }}
 {{- $_ := set $values "persistence" (include "homelab.preview.persistence" (dict "root" . "persistence" $app.values.persistence) | fromYaml) }}
 {{- end }}
+{{- if and $preview $values }}
+{{- $values = deepCopy $values }}
+{{- $inits := dig "workload" "main" "podSpec" "initContainers" dict $values }}
+{{- range $app.previewDisabledInitContainers }}
+{{- with get $inits . }}
+{{- $_ := set . "enabled" false }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $smoke := include "homelab.preview.smoke" (dict "root" . "smoke" $app.smoke "namespace" $app.namespace) | fromYaml }}
-{{- /*
-One Application with the upstream chart and a PostSync smoke hook; there is no
-bazarr-config child. Add charts/bazarr-config (and a bazarr-config
-Application in a different wave) only when the app needs objects the upstream
-chart cannot render, e.g. a static PV for existing data (see sonarr).
-*/}}
+{{- if not $preview }}
+---
+# Bazarr Config: the opensubtitles.com account and the CronJob that keeps Bazarr's settings.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bazarr-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "15"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: {{ $.Values.global.repoUrl }}
+    targetRevision: {{ $.Values.global.targetRevision }}
+    path: charts/bazarr-config
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-{{ $.Values.global.environment }}.yaml
+      valuesObject:
+        opensubtitles:
+          onePasswordItemPath: {{ $app.opensubtitlesItemPath | default "" | quote }}
+        settings:
+          sonarrApiKeySecret: {{ $app.sonarrApiKeySecret | default "" | quote }}
+          radarrApiKeySecret: {{ $app.radarrApiKeySecret | default "" | quote }}
+          image:
+            tag: {{ $.Values.global.images.bun | quote }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ $app.namespace }}
+  syncPolicy:
+    {{- if $.Values.global.automatedSync }}
+    automated:
+      prune: true
+      selfHeal: true
+    {{- end }}
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - SkipDryRunOnMissingResource=true
+{{- end }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application

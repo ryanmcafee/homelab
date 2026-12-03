@@ -1,0 +1,4 @@
+# bazarr-config: no overrides; the parent Application passes what differs per
+# environment through helm.valuesObject. The file has to exist because the
+# parent Application always lists values-<environment>.yaml.
+{}

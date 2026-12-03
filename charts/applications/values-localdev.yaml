@@ -1557,6 +1557,16 @@ bazarr:
 
   # ArgoCD source: repoURL (no oci:// scheme for OCI registries), chart name and
   # version. configuration/versions.yaml charts.bazarr is the only place to bump it.
+  # bazarr-config: the opensubtitles.com account item (empty renders none) and the
+  # arr API key Secrets sonarr-config and radarr-config render from 1Password.
+  opensubtitlesItemPath: ""
+  sonarrApiKeySecret: ""
+  radarrApiKeySecret: ""
+
+  # Init containers a preview drops: they need a child chart's ConfigMap, which previews do not deploy.
+  previewDisabledInitContainers:
+    - install-ffmpeg
+
   chart:
     name: bazarr
     repo: oci.trueforge.org/truecharts
@@ -1574,8 +1584,39 @@ bazarr:
           # Kind nodes run the host architecture; an empty string (the schema rejects null) drops the amd64 pin.
           nodeSelector:
             kubernetes.io/arch: ""
+          # media-normalize post-processing hook: glibc Bun, then ffmpeg with its libraries and loader.
+          initContainers:
+            install-bun:
+              enabled: true
+              type: init
+              imageSelector: bunGlibcImage
+              command:
+                - cp
+                - /usr/local/bin/bun
+                - /opt/media-tools/bun
+            install-ffmpeg:
+              enabled: true
+              type: init
+              imageSelector: ffmpegImage
+              command:
+                - /opt/media-tools/bun
+                - /scripts/media-normalize.ts
+                - --bundle-ffmpeg
+                - /opt/media-tools
+              env:
+                BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
           containers:
             main:
+              # Read by media-normalize.ts --queue, which Bazarr runs after each subtitle download.
+              env:
+                FFMPEG: /opt/media-tools/bin/ffmpeg
+                FFPROBE: /opt/media-tools/bin/ffprobe
+                FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
+                PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
+                PLEX_TOKEN_FILE: /plex/plex-token
+                QUEUE_DIR: /config/media-normalize/queue
+                LOG_FILE: /config/log/media-normalize.log
+                BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
               resources:
                 requests:
                   cpu: 100m
@@ -1597,6 +1638,56 @@ bazarr:
         enabled: true
         type: emptyDir
         mountPath: /movies
+      media-tools:
+        enabled: true
+        type: emptyDir
+        size: 1Gi
+        targetSelector:
+          main:
+            main:
+              mountPath: /opt/media-tools
+              readOnly: true
+            install-bun:
+              mountPath: /opt/media-tools
+            install-ffmpeg:
+              mountPath: /opt/media-tools
+      # sonarr-config's copy of media-normalize.ts and the plex Secret; optional because previews and localdev lack them.
+      media-normalize:
+        enabled: true
+        type: configmap
+        objectName: sonarr-media-normalize
+        expandObjectName: false
+        optional: true
+        targetSelector:
+          main:
+            main:
+              mountPath: /media-normalize
+              readOnly: true
+            install-ffmpeg:
+              mountPath: /scripts
+              readOnly: true
+      plex-token:
+        enabled: true
+        type: secret
+        objectName: plex
+        expandObjectName: false
+        optional: true
+        items:
+          - key: plex-token
+            path: plex-token
+        targetSelector:
+          main:
+            main:
+              mountPath: /plex
+              readOnly: true
+    bunGlibcImage:
+      repository: oven/bun
+      tag: "1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643"
+      pullPolicy: IfNotPresent
+    ffmpegImage:
+      repository: linuxserver/ffmpeg
+      tag: "9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702"
+      pullPolicy: IfNotPresent
     route:
       main:
         enabled: true
