@@ -632,6 +632,10 @@ kube-prometheus-stack:
         cpu: 500m
         memory: 1Gi
 
+    # Stop the dashboard sidecar's 30 s provisioning-reload POST; Grafana 13.3
+    # leaks a goroutine per call (docs/project_notes/bugs.md, 2026-12-02).
+    sidecarSkipReload: true
+
   # Alertmanager configuration
   alertmanager:
     enabled: true

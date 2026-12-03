@@ -191,6 +191,7 @@ function allFailureMessages(results: ConftestResult[]): string[] {
 const ALL_RULE_IDS = [
   "workflows-auth",
   "workflows-metrics",
+  "grafana-sidecar-reload",
   "app-finalizer",
   "app-sync-wave",
   "app-ssa",

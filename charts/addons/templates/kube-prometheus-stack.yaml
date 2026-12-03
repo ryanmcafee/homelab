@@ -119,11 +119,17 @@ spec:
           resources:
             {{- toYaml (index .Values "kube-prometheus-stack" "grafana" "resources") | nindent 12 }}
 
-          {{- with (index .Values "kube-prometheus-stack" "grafana" "sidecarResources") }}
+          # Grafana 13.3 leaks a goroutine on every provisioning reload POST, which
+          # the dashboard sidecar sends every 30 s; skipReload drops it and the
+          # type: file provider rescans the folder itself (docs/project_notes/bugs.md,
+          # 2026-12-02). Enforced by tests/policy/grafana-sidecar-reload.rego.
           sidecar:
+            dashboards:
+              skipReload: {{ index .Values "kube-prometheus-stack" "grafana" "sidecarSkipReload" }}
+            {{- with (index .Values "kube-prometheus-stack" "grafana" "sidecarResources") }}
             resources:
               {{- toYaml . | nindent 14 }}
-          {{- end }}
+            {{- end }}
 
           securityContext:
             {{- toYaml (index .Values "kube-prometheus-stack" "grafana" "securityContext") | nindent 12 }}
