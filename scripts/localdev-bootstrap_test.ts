@@ -75,6 +75,7 @@ const tool = process.argv[1].split('/').pop();
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(calls)}, JSON.stringify([tool, ...args]) + '\\n');
 if (tool === 'helm') {
+  if (args[0] === 'pull') process.exit(0);
   if (args.includes('prometheus-operator-crds')) process.exit(0);
   console.error('ORIGINAL: helm bootstrap deadline exceeded'); process.exit(23);
 }

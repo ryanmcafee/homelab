@@ -108,7 +108,8 @@
  */
 
 import { parse as parseYaml, stringify as stringifyYaml } from "./lib/yaml.ts";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, normalize, resolve } from "node:path";
 import { isAddrInUse, isNotFound } from "./lib/errors.ts";
 import { registryProxyUrl, registryUpstreams } from "./localdev-kind.ts";
@@ -159,6 +160,9 @@ export const PROMETHEUS_CRDS_CHART = "prometheus-operator-crds";
 export const PROMETHEUS_CRDS_HELM_REPO =
   "https://prometheus-community.github.io/helm-charts";
 export const PROMETHEUS_CRDS_VERSION_KEY = "prometheus-operator-crds";
+/** Chart downloads hit release CDNs that fail transiently, so `install` retries them. */
+export const CHART_PULL_ATTEMPTS = 3;
+export const CHART_PULL_BACKOFF_MS = 10_000;
 export const ROOT_APP = "gitops";
 export const VERSIONS_YAML = "configuration/versions.yaml";
 export const ARGOCD_VALUES = "localdev/values/argocd-values.yaml";
@@ -2331,7 +2335,7 @@ async function readChartVersion(
  * after bootstrap wave -1 in homelab. The chart holds nothing but CRDs, so
  * the release namespace is only an anchor.
  */
-export function crdsInstallArgs(version: string): string[] {
+export function crdsInstallArgs(version: string, archive?: string): string[] {
   return [
     "helm",
     "--kube-context",
@@ -2339,9 +2343,7 @@ export function crdsInstallArgs(version: string): string[] {
     "upgrade",
     "--install",
     PROMETHEUS_CRDS_RELEASE,
-    PROMETHEUS_CRDS_CHART,
-    "--repo",
-    PROMETHEUS_CRDS_HELM_REPO,
+    ...chartSource(PROMETHEUS_CRDS_CHART, PROMETHEUS_CRDS_HELM_REPO, archive),
     "--version",
     version,
     "--namespace",
@@ -2351,6 +2353,74 @@ export function crdsInstallArgs(version: string): string[] {
     "--timeout",
     HELM_WAIT_TIMEOUT,
   ];
+}
+
+/** A pulled chart archive when there is one, else the chart in its repository. */
+function chartSource(chart: string, repo: string, archive?: string): string[] {
+  return archive ? [archive] : [chart, "--repo", repo];
+}
+
+export function chartPullArgs(
+  chart: string,
+  repo: string,
+  version: string,
+  destination: string,
+): string[] {
+  return [
+    "helm",
+    "pull",
+    chart,
+    "--repo",
+    repo,
+    "--version",
+    version,
+    "--destination",
+    destination,
+  ];
+}
+
+/** Re-runs a failed attempt with a linearly growing wait, up to `attempts` runs in all. */
+export async function retryOnFailure(
+  attempt: () => Promise<RunResult>,
+  opts: {
+    attempts: number;
+    backoffMs: number;
+    wait: (ms: number) => Promise<void>;
+    onRetry: (failed: number, result: RunResult) => void;
+  },
+): Promise<RunResult> {
+  let result = await attempt();
+  for (let n = 1; n < opts.attempts && result.code !== 0; n++) {
+    opts.onRetry(n, result);
+    await opts.wait(opts.backoffMs * n);
+    result = await attempt();
+  }
+  return result;
+}
+
+async function pullChart(
+  chart: string,
+  repo: string,
+  version: string,
+  destination: string,
+): Promise<string | null> {
+  const cmd = chartPullArgs(chart, repo, version, destination);
+  const result = await retryOnFailure(() => run(cmd), {
+    attempts: CHART_PULL_ATTEMPTS,
+    backoffMs: CHART_PULL_BACKOFF_MS,
+    wait: sleep,
+    onRetry: (failed, r) =>
+      log.warn(
+        `${fmtCmd(cmd)} failed (attempt ${failed}/${CHART_PULL_ATTEMPTS}): ${r.stderr.trim()}; retrying`,
+      ),
+  });
+  if (result.code !== 0) {
+    log.error(
+      `${fmtCmd(cmd)} failed after ${CHART_PULL_ATTEMPTS} attempts: ${result.stderr.trim()}`,
+    );
+    return null;
+  }
+  return join(destination, `${chart}-${version}.tgz`);
 }
 
 async function listHealthLua(repoRoot: string): Promise<string[]> {
@@ -2370,8 +2440,11 @@ async function listHealthLua(repoRoot: string): Promise<string[]> {
   return files.sort();
 }
 
-async function helmInstallCmd(repoRoot: string): Promise<string[]> {
-  const version = await readChartVersion(repoRoot, "argocd");
+async function helmInstallCmd(
+  repoRoot: string,
+  version: string,
+  archive?: string,
+): Promise<string[]> {
   const lua = await listHealthLua(repoRoot);
   if (lua.length === 0) {
     log.warn(
@@ -2387,9 +2460,7 @@ async function helmInstallCmd(repoRoot: string): Promise<string[]> {
     "upgrade",
     "--install",
     ARGOCD_RELEASE,
-    ARGOCD_CHART,
-    "--repo",
-    ARGOCD_HELM_REPO,
+    ...chartSource(ARGOCD_CHART, ARGOCD_HELM_REPO, archive),
     "--version",
     version,
     "--namespace",
@@ -2452,10 +2523,52 @@ async function resolveRevision(args: Args, repoRoot: string): Promise<string> {
 }
 
 async function cmdInstall(args: Args, repoRoot: string): Promise<number> {
-  const crds = crdsInstallArgs(
-    await readChartVersion(repoRoot, PROMETHEUS_CRDS_VERSION_KEY),
+  const crdsVersion = await readChartVersion(
+    repoRoot,
+    PROMETHEUS_CRDS_VERSION_KEY,
   );
-  const helm = await helmInstallCmd(repoRoot);
+  const argocdVersion = await readChartVersion(repoRoot, "argocd");
+  if (args.dryRun) {
+    return await installCharts(args, repoRoot, crdsVersion, argocdVersion);
+  }
+  const charts = await mkdtemp(join(tmpdir(), "localdev-charts-"));
+  try {
+    const crdsArchive = await pullChart(
+      PROMETHEUS_CRDS_CHART,
+      PROMETHEUS_CRDS_HELM_REPO,
+      crdsVersion,
+      charts,
+    );
+    const argocdArchive = await pullChart(
+      ARGOCD_CHART,
+      ARGOCD_HELM_REPO,
+      argocdVersion,
+      charts,
+    );
+    if (!crdsArchive || !argocdArchive) return 1;
+    return await installCharts(
+      args,
+      repoRoot,
+      crdsVersion,
+      argocdVersion,
+      crdsArchive,
+      argocdArchive,
+    );
+  } finally {
+    await rm(charts, { recursive: true, force: true });
+  }
+}
+
+async function installCharts(
+  args: Args,
+  repoRoot: string,
+  crdsVersion: string,
+  argocdVersion: string,
+  crdsArchive?: string,
+  argocdArchive?: string,
+): Promise<number> {
+  const crds = crdsInstallArgs(crdsVersion, crdsArchive);
+  const helm = await helmInstallCmd(repoRoot, argocdVersion, argocdArchive);
   const apply = applyRootAppCmd();
   const revision = await resolveRevision(args, repoRoot);
   if (args.dryRun) {
