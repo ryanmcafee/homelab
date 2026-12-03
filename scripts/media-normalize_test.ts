@@ -868,6 +868,7 @@ test("the Sonarr and Radarr chart copies are identical", () => {
 });
 
 const hasAc3Encoder = (() => {
+  if (!Bun.which("ffmpeg")) return false;
   const result = Bun.spawnSync(["ffmpeg", "-hide_banner", "-encoders"], {
     stdout: "pipe",
     stderr: "ignore",
