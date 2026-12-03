@@ -22,6 +22,11 @@ import { join } from "node:path";
 import { afterEach, test } from "bun:test";
 import {
   type AudioPlan,
+  languageKey,
+  needsRemux,
+  planSubtitleTracks,
+  type RemuxPlan,
+  sidecarLanguage,
   buildRemuxArgs,
   containerFor,
   type FileResult,
@@ -85,6 +90,12 @@ const probeOf = (streams: Stream[], overrides: Partial<Probe> = {}): Probe => ({
   streams: streams.map((s, index) => ({ ...s, index })),
   ...overrides,
 });
+
+const full = (
+  probe: Probe,
+  audio: AudioPlan,
+  external: Set<string> = new Set(),
+): RemuxPlan => ({ audio, subtitles: planSubtitleTracks(probe, external) });
 
 const addAc3 = (plan: AudioPlan) => {
   if (plan.action !== "add-ac3") throw new Error(`expected add-ac3: ${plan}`);
@@ -260,7 +271,13 @@ test("planAudio copies an existing ac3 track instead of re-encoding it", () => {
     stream({ codec: "aac", channels: 2, isDefault: true }),
     stream({ codec: "ac3", channels: 6 }),
   ]);
-  const args = buildRemuxArgs("/in.mkv", "/out.mkv", probe, plan, "matroska");
+  const args = buildRemuxArgs(
+    "/in.mkv",
+    "/out.mkv",
+    probe,
+    full(probe, plan),
+    "matroska",
+  );
   assertEquals(args.includes("-c:a:0"), false);
   assert(args.join(" ").includes("-map 0:a:1 -map 0:a"), args.join(" "));
 });
@@ -384,11 +401,17 @@ test("buildRemuxArgs puts the new ac3 first and keeps every original track", () 
     stream({ type: "subtitle", codec: "subrip" }),
   ]);
   const plan = addAc3(planAudio(probe));
-  const args = buildRemuxArgs("/in.mkv", "/out.mkv", probe, plan, "matroska");
+  const args = buildRemuxArgs(
+    "/in.mkv",
+    "/out.mkv",
+    probe,
+    full(probe, plan),
+    "matroska",
+  );
   const joined = args.join(" ");
   assert(
     joined.includes(
-      "-map 0:v? -map 0:a:0 -map 0:a -map 0:s? -map 0:t? -map_metadata 0 -map_chapters 0 -c copy",
+      "-map 0:v? -map 0:a:0 -map 0:a? -map 0:s:0 -map 0:t? -map_metadata 0 -map_chapters 0 -c copy",
     ),
     joined,
   );
@@ -410,12 +433,22 @@ test("buildRemuxArgs puts the new ac3 first and keeps every original track", () 
 test("buildRemuxArgs maps no attachments outside matroska and regenerates avi timestamps", () => {
   const probe = probeOf([video(), stream({ codec: "mp3", channels: 2 })]);
   const plan = addAc3(planAudio(probe));
-  const mp4 = buildRemuxArgs("/in.mp4", "/out.mp4", probe, plan, "mp4").join(
-    " ",
-  );
+  const mp4 = buildRemuxArgs(
+    "/in.mp4",
+    "/out.mp4",
+    probe,
+    full(probe, plan),
+    "mp4",
+  ).join(" ");
   assert(!mp4.includes("0:t?"), mp4);
   assert(!mp4.includes("default_mode"), mp4);
-  const avi = buildRemuxArgs("/in.avi", "/out.avi", probe, plan, "avi");
+  const avi = buildRemuxArgs(
+    "/in.avi",
+    "/out.avi",
+    probe,
+    full(probe, plan),
+    "avi",
+  );
   assertEquals(avi.indexOf("-fflags") < avi.indexOf("-i"), true);
 });
 
@@ -431,7 +464,11 @@ const remuxed = (before: Probe, plan: AudioPlan): Probe => {
     isDefault: true,
   });
   const videos = streams.filter((s) => s.type === "video");
-  const rest = streams.filter((s) => s.type !== "video");
+  const rest = streams
+    .filter((s) => s.type !== "video")
+    .map((s) =>
+      s.type === "subtitle" ? { ...s, isDefault: false, forced: false } : s,
+    );
   return {
     ...before,
     sizeBytes: before.sizeBytes + 100_000,
@@ -448,7 +485,10 @@ test("verifyRemux accepts a faithful remux", () => {
     stream({ type: "subtitle", codec: "subrip" }),
   ]);
   const plan = planAudio(before);
-  assertEquals(verifyRemux(before, remuxed(before, plan), addAc3(plan)), []);
+  assertEquals(
+    verifyRemux(before, remuxed(before, plan), full(before, addAc3(plan))),
+    [],
+  );
 });
 
 test("verifyRemux rejects duration, stream and size drift", () => {
@@ -471,7 +511,7 @@ test("verifyRemux rejects duration, stream and size drift", () => {
           s.type === "video" ? { ...s, codec: "hevc", height: 720 } : s,
         ),
     },
-    plan,
+    full(before, plan),
   );
   assertEquals(problems.length, 5, problems.join("; "));
 });
@@ -489,10 +529,182 @@ test("verifyRemux rejects a missing or non-default ac3 track", () => {
       s.type === "audio" ? { ...s, isDefault: s.codec === "aac" } : s,
     ),
   };
-  const problems = verifyRemux(before, bad, plan);
+  const problems = verifyRemux(before, bad, full(before, plan));
   assert(
     problems.some((p) => p.includes("default")),
     problems.join("; "),
+  );
+});
+
+test("languageKey and sidecarLanguage match ISO 639-1 and 639-2 names", () => {
+  assertEquals(languageKey("eng"), "en");
+  assertEquals(languageKey("fre"), "fr");
+  assertEquals(languageKey("fra"), "fr");
+  assertEquals(languageKey("en"), "en");
+  assertEquals(languageKey("xyz"), "xyz");
+  const media = "/tv/Show/Show - S01E01.mkv";
+  assertEquals(sidecarLanguage(media, "Show - S01E01.en.srt"), "en");
+  assertEquals(sidecarLanguage(media, "Show - S01E01.en.hi.srt"), "en");
+  assertEquals(sidecarLanguage(media, "Show - S01E01.2.eng.sdh.srt"), "en");
+  assertEquals(sidecarLanguage(media, "Show - S01E01.forced.ger.srt"), "de");
+  assertEquals(sidecarLanguage(media, "Show - S01E01.srt"), "und");
+  assertEquals(sidecarLanguage(media, "Show - S01E02.en.srt"), null);
+  assertEquals(sidecarLanguage(media, "Show - S01E01.en.ass"), null);
+});
+
+const imageSubs = () =>
+  probeOf([
+    video(),
+    stream({ codec: "ac3", isDefault: true }),
+    stream({
+      type: "subtitle",
+      codec: "hdmv_pgs_subtitle",
+      language: "eng",
+      isDefault: true,
+    }),
+    stream({
+      type: "subtitle",
+      codec: "dvd_subtitle",
+      language: "fre",
+      forced: true,
+    }),
+    stream({
+      type: "subtitle",
+      codec: "subrip",
+      language: "eng",
+      forced: true,
+    }),
+  ]);
+
+test("planSubtitleTracks strips image tracks with a sidecar and keeps the rest pending", () => {
+  const plan = planSubtitleTracks(imageSubs(), new Set(["en"]));
+  assertEquals(plan, {
+    keep: [1, 2],
+    strip: [0],
+    pending: ["fr"],
+    clearFlags: true,
+    imageTracks: 2,
+    stickyDefault: false,
+  });
+  assertEquals(
+    planSubtitleTracks(imageSubs(), new Set(["en", "fr"])).strip,
+    [0, 1],
+  );
+});
+
+test("planSubtitleTracks leaves the default flag alone where mp4 forces one", () => {
+  const probe = probeOf([
+    video(),
+    stream({ type: "subtitle", codec: "mov_text", isDefault: true }),
+  ]);
+  assertEquals(planSubtitleTracks(probe, new Set(), "mp4").clearFlags, false);
+  assertEquals(
+    planSubtitleTracks(probe, new Set(), "matroska").clearFlags,
+    true,
+  );
+});
+
+test("planSubtitleTracks replaces an untagged image track with any sidecar", () => {
+  const probe = probeOf([
+    video(),
+    stream({ type: "subtitle", codec: "hdmv_pgs_subtitle", language: "" }),
+  ]);
+  assertEquals(planSubtitleTracks(probe, new Set()).pending, ["und"]);
+  assertEquals(planSubtitleTracks(probe, new Set(["en"])).strip, [0]);
+});
+
+test("needsRemux is false once only pending image tracks without flags remain", () => {
+  const probe = probeOf([
+    video(),
+    stream({ codec: "ac3", isDefault: true }),
+    stream({ type: "subtitle", codec: "hdmv_pgs_subtitle", language: "eng" }),
+  ]);
+  assertEquals(needsRemux(full(probe, planAudio(probe))), false);
+  assertEquals(
+    needsRemux(full(probe, planAudio(probe), new Set(["en"]))),
+    true,
+  );
+});
+
+test("buildRemuxArgs drops stripped tracks, keeps audio and clears subtitle flags", () => {
+  const probe = imageSubs();
+  const args = buildRemuxArgs(
+    "/in.mkv",
+    "/out.mkv",
+    probe,
+    full(probe, planAudio(probe), new Set(["en"])),
+    "matroska",
+  ).join(" ");
+  assert(
+    args.includes("-map 0:v? -map 0:a? -map 0:s:1 -map 0:s:2 -map 0:t?"),
+    args,
+  );
+  assert(!args.includes("0:s:0"), args);
+  assert(!args.includes("ac3"), args);
+  assert(!args.includes("-disposition:a"), args);
+  assert(args.includes("-disposition:s:0 -default-forced"), args);
+  assert(args.includes("-disposition:s:1 -default-forced"), args);
+});
+
+test("verifyRemux checks the kept subtitles, their flags and an unchanged audio set", () => {
+  const before = imageSubs();
+  const plan = full(before, planAudio(before), new Set(["en"]));
+  const subtitles = before.streams.filter((s) => s.type === "subtitle");
+  const after = {
+    ...before,
+    streams: [
+      ...before.streams.filter((s) => s.type !== "subtitle"),
+      { ...subtitles[1], forced: false },
+      { ...subtitles[2], forced: false },
+    ],
+  };
+  assertEquals(verifyRemux(before, after, plan), []);
+  const stillForced = {
+    ...after,
+    streams: [
+      ...before.streams.filter((s) => s.type !== "subtitle"),
+      subtitles[1],
+      subtitles[2],
+    ],
+  };
+  assert(
+    verifyRemux(before, stillForced, plan).some((p) => p.includes("forced")),
+    "flags",
+  );
+  const lostAudio = {
+    ...after,
+    streams: after.streams.filter((s) => s.type !== "audio"),
+  };
+  assert(
+    verifyRemux(before, lostAudio, plan).some((p) => p.includes("audio")),
+    "audio",
+  );
+});
+
+test("verifyRemux allows the size a stripped track had", () => {
+  const before = probeOf(
+    [
+      video(),
+      stream({ codec: "ac3", isDefault: true }),
+      stream({
+        type: "subtitle",
+        codec: "hdmv_pgs_subtitle",
+        language: "eng",
+        tags: { "NUMBER_OF_BYTES-eng": "100000000" },
+      }),
+    ],
+    { sizeBytes: 1_000_000_000 },
+  );
+  const plan = full(before, planAudio(before), new Set(["en"]));
+  const after = {
+    ...before,
+    sizeBytes: 895_000_000,
+    streams: before.streams.filter((s) => s.type !== "subtitle"),
+  };
+  assertEquals(verifyRemux(before, after, plan), []);
+  assert(
+    verifyRemux(before, { ...after, sizeBytes: 800_000_000 }, plan).length > 0,
+    "too small",
   );
 });
 
@@ -546,6 +758,10 @@ test("readRunConfig reads flags over environment with safe defaults", () => {
   assertEquals(config.paths, ["/tv"]);
   assertEquals(config.ffmpeg, "ffmpeg");
   assertEquals(readRunConfig(["--help"], {}), "help");
+  const queued = readRunConfig(["--queue", "/tv/a.mkv"], { ARR_APP: "sonarr" });
+  if (queued === "help") throw new Error("help");
+  assertEquals(queued.queue, true);
+  assertEquals(queued.paths, ["/tv/a.mkv"]);
 });
 
 test("summarize counts by status, codec and skip reason", () => {
@@ -566,12 +782,23 @@ test("summarize counts by status, codec and skip reason", () => {
     },
     { path: "c", status: "skipped", reason: "recently-modified", sidecars: [] },
     { path: "d", status: "failed", reason: "boom", sidecars: [] },
-    { path: "e", status: "unchanged", sidecars: [] },
+    {
+      path: "e",
+      status: "unchanged",
+      sidecars: [],
+      imageSubtitles: { tracks: 1, stripped: 0, pending: 1 },
+    },
+    {
+      path: "f",
+      status: "remuxed",
+      sidecars: [],
+      imageSubtitles: { tracks: 2, stripped: 2, pending: 0 },
+    },
   ];
   const summary = summarize(results);
-  assertEquals(summary.files, 5);
+  assertEquals(summary.files, 6);
   assertEquals(summary.byStatus, {
-    remuxed: 1,
+    remuxed: 2,
     planned: 1,
     skipped: 1,
     failed: 1,
@@ -581,6 +808,9 @@ test("summarize counts by status, codec and skip reason", () => {
   assertEquals(summary.skipReasons, { "recently-modified": 1 });
   assertEquals(summary.sidecars, 1);
   assertEquals(summary.addedBytes, 15);
+  assertEquals(summary.imageSubtitleFiles, 2);
+  assertEquals(summary.imageSubtitleFilesReplaced, 1);
+  assertEquals(summary.imageSubtitleFilesPending, 1);
 });
 
 const dirs: string[] = [];
@@ -671,7 +901,7 @@ test("processFile extracts subtitles in the same ffmpeg pass as the remux", asyn
     calls.push(args);
     writeFileSync(lock, "remuxed");
     probes.set(lock, remuxed(before, planAudio(before)));
-    const sub = args.indexOf("0:s:0");
+    const sub = args.lastIndexOf("0:s:0");
     writeFileSync(args[sub + 5], "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
   });
   const result = await processFile(media, context(tools));
@@ -841,6 +1071,81 @@ test("processFile treats an identical sidecar under another name as present", as
     "Show - S01E01.en.srt",
     "Show - S01E01.mkv",
   ]);
+});
+
+test("processFile extracts text first, then strips the image track it replaces", async () => {
+  const dir = scratch();
+  const media = join(dir, "movie.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([
+    video(),
+    stream({ codec: "ac3", isDefault: true }),
+    stream({
+      type: "subtitle",
+      codec: "hdmv_pgs_subtitle",
+      language: "eng",
+      isDefault: true,
+    }),
+    stream({ type: "subtitle", codec: "subrip", language: "eng" }),
+    stream({ type: "subtitle", codec: "hdmv_pgs_subtitle", language: "spa" }),
+  ]);
+  const probes = new Map([[media, before]]);
+  const lock = tempPathFor(media);
+  const calls: string[][] = [];
+  const tools = fakeTools(probes, (args) => {
+    calls.push(args);
+    const sub = args.indexOf("0:s:1");
+    if (!args.includes(lock)) {
+      writeFileSync(args[sub + 5], "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
+      return;
+    }
+    const subtitles = before.streams.filter((s) => s.type === "subtitle");
+    writeFileSync(lock, "remuxed");
+    probes.set(lock, {
+      ...before,
+      streams: [
+        ...before.streams.filter((s) => s.type !== "subtitle"),
+        { ...subtitles[1] },
+        { ...subtitles[2] },
+      ],
+    });
+  });
+  const result = await processFile(media, context(tools));
+  assertEquals(result.status, "remuxed", result.reason);
+  assertEquals(calls.length, 2);
+  assertEquals(calls[0].includes(lock), false);
+  assertEquals(calls[1].includes("0:s:0"), false);
+  assertEquals(result.imageSubtitles, { tracks: 2, stripped: 1, pending: 1 });
+  assertEquals(readdirSync(dir).sort(), ["movie.eng.srt", "movie.mkv"]);
+});
+
+test("processFile leaves a pending file alone once its flags are clear", async () => {
+  const dir = scratch();
+  const media = join(dir, "movie.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([
+    video(),
+    stream({ codec: "ac3", isDefault: true }),
+    stream({ type: "subtitle", codec: "hdmv_pgs_subtitle", language: "eng" }),
+  ]);
+  const recorded: string[] = [];
+  const tools = fakeTools(new Map([[media, before]]), () => {
+    throw new Error("must not run");
+  });
+  const result = await processFile(
+    media,
+    context(tools, {
+      state: {
+        seen: () => false,
+        record: async (path) => {
+          recorded.push(path);
+        },
+      },
+    }),
+  );
+  assertEquals(result.status, "unchanged", result.reason);
+  assertEquals(result.imageSubtitles, { tracks: 1, stripped: 0, pending: 1 });
+  assertEquals(recorded, []);
 });
 
 test("processFile skips a file the state store already recorded", async () => {

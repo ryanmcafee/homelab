@@ -17,15 +17,19 @@
  * 2. Safety: the remux goes to a hidden `.<name>.remux.tmp.<ext>` in the same
  *    directory (also the per-file lock), is verified with ffprobe (duration
  *    within 0.5 s, identical video, audio count +1 with a default ac3 first,
- *    same subtitles and attachments, no shrink) and renamed over the original
+ *    the kept subtitles unflagged, same attachments, no shrink beyond the
+ *    removed tracks) and renamed over the original
  *    with its mode, only if the original did not change meanwhile.
  * 3. Subtitles: text subtitles (subrip, ass/ssa, mov_text, webvtt) and EIA-608
- *    closed captions become `<base>.<lang>[.forced][.sdh].srt` sidecars; an
- *    sidecar with the same text under any `<base>.*.srt` name (Sonarr/Radarr's
- *    imported extras) counts as present; an existing different one is never overwritten: the next free
- *    `<base>.<n>.<lang>...srt` is used, and an identical one is left alone.
- *    Image subtitles (PGS, VobSub) stay embedded only.
- * 4. Skips files modified within MIN_AGE_MINUTES, files Plex is playing and
+ *    closed captions become `<base>.<lang>[.forced][.sdh].srt` sidecars. A
+ *    sidecar with the same text under any `<base>.*.srt` name (Sonarr/Radarr/
+ *    Bazarr extras) counts as present; a different one is never overwritten:
+ *    the next free `<base>.<n>.<lang>...srt` is used.
+ * 4. Playback uses the sidecars: an image subtitle track (PGS, VobSub, DVB) is
+ *    removed once a sidecar of its language exists (ISO 639-1 and 639-2 match),
+ *    else kept and reported pending for a later run; every kept subtitle loses
+ *    its default and forced flags (mp4/mov keep the one default they force).
+ * 5. Skips files modified within MIN_AGE_MINUTES, files Plex is playing and
  *    files under a series/movie in the Sonarr/Radarr queue; refreshes the Plex
  *    folder and rescans the series/movie after a change.
  *
@@ -35,6 +39,7 @@
  *   Sonarr/Radarr Custom Script (*_eventtype)   queue the imported file and
  *                                               start a detached --drain
  *   bun media-normalize.ts --drain               process QUEUE_DIR serially
+ *   bun media-normalize.ts --queue PATH...       queue files and start --drain (Bazarr post-processing)
  *
  * Environment (flags override):
  *   DRY_RUN                 true: plan and report only (--dry-run)
@@ -109,10 +114,84 @@ const TEXT_SUBTITLE_CODECS = new Set([
   "text",
 ]);
 
+const IMAGE_SUBTITLE_CODECS = new Set([
+  "hdmv_pgs_subtitle",
+  "pgssub",
+  "dvd_subtitle",
+  "dvdsub",
+  "dvb_subtitle",
+  "dvbsub",
+  "xsub",
+]);
+
+const ISO_639_1: Record<string, string> = {
+  eng: "en",
+  fre: "fr",
+  fra: "fr",
+  ger: "de",
+  deu: "de",
+  spa: "es",
+  ita: "it",
+  por: "pt",
+  dut: "nl",
+  nld: "nl",
+  swe: "sv",
+  nor: "no",
+  nob: "nb",
+  nno: "nn",
+  dan: "da",
+  fin: "fi",
+  pol: "pl",
+  rus: "ru",
+  jpn: "ja",
+  chi: "zh",
+  zho: "zh",
+  kor: "ko",
+  ara: "ar",
+  heb: "he",
+  tur: "tr",
+  gre: "el",
+  ell: "el",
+  hun: "hu",
+  cze: "cs",
+  ces: "cs",
+  rum: "ro",
+  ron: "ro",
+  tha: "th",
+  vie: "vi",
+  ind: "id",
+  may: "ms",
+  msa: "ms",
+  hin: "hi",
+  ukr: "uk",
+  bul: "bg",
+  hrv: "hr",
+  srp: "sr",
+  slv: "sl",
+  slo: "sk",
+  slk: "sk",
+  ice: "is",
+  isl: "is",
+  est: "et",
+  lav: "lv",
+  lit: "lt",
+  per: "fa",
+  fas: "fa",
+  cat: "ca",
+  baq: "eu",
+  eus: "eu",
+  glg: "gl",
+  fil: "tl",
+  tgl: "tl",
+};
+
+const SIDECAR_FLAGS = new Set(["sdh", "cc", "forced", "default"]);
+
 const SURROUND_BITRATE = "640k";
 const STEREO_BITRATE = "256k";
 const DURATION_TOLERANCE_SECONDS = 0.5;
 const MIN_SIZE_RATIO = 0.98;
+const UNKNOWN_STRIP_SIZE_RATIO = 0.8;
 const MAX_SIDECAR_ORDINAL = 20;
 
 export interface Stream {
@@ -167,6 +246,12 @@ export type SubtitleJob =
     }
   | { kind: "cc"; language: string; forced: boolean; sdh: boolean };
 
+export interface ImageSubtitleState {
+  tracks: number;
+  stripped: number;
+  pending: number;
+}
+
 export interface FileResult {
   path: string;
   status: "remuxed" | "unchanged" | "planned" | "skipped" | "failed";
@@ -174,6 +259,7 @@ export interface FileResult {
   sourceCodec?: string;
   sidecars: string[];
   addedBytes?: number;
+  imageSubtitles?: ImageSubtitleState;
 }
 
 export interface Tools {
@@ -202,6 +288,7 @@ export interface RunConfig {
   subtitleLanguages: string[];
   paths: string[];
   drain: boolean;
+  queue: boolean;
   stateFile: string;
   ffmpeg: string;
   ffprobe: string;
@@ -359,6 +446,82 @@ export function planAudio(probe: Probe): AudioPlan {
 const channelLabel = (channels: number) =>
   channels === 6 ? "5.1" : channels === 2 ? "2.0" : `${channels}ch`;
 
+export function languageKey(value: string): string {
+  const code = normalizeLanguage(value);
+  return ISO_639_1[code] ?? code;
+}
+
+export function sidecarLanguage(
+  mediaPath: string,
+  sidecarName: string,
+): string | null {
+  const prefix = `${basename(mediaPath, extname(mediaPath))}.`;
+  if (
+    !sidecarName.startsWith(prefix) ||
+    !sidecarName.toLowerCase().endsWith(".srt")
+  ) {
+    return null;
+  }
+  const tokens = sidecarName.slice(prefix.length, -4).toLowerCase().split(".");
+  const language = tokens.find(
+    (token) => /^[a-z]{2,3}$/.test(token) && !SIDECAR_FLAGS.has(token),
+  );
+  return language ? languageKey(language) : "und";
+}
+
+export interface SubtitleTrackPlan {
+  keep: number[];
+  strip: number[];
+  pending: string[];
+  clearFlags: boolean;
+  imageTracks: number;
+  stickyDefault: boolean;
+}
+
+export function planSubtitleTracks(
+  probe: Probe,
+  external: Set<string>,
+  container: Container = "matroska",
+): SubtitleTrackPlan {
+  const plan: SubtitleTrackPlan = {
+    keep: [],
+    strip: [],
+    pending: [],
+    clearFlags: false,
+    imageTracks: 0,
+    stickyDefault: container === "mp4" || container === "mov",
+  };
+  ofType(probe, "subtitle").forEach((s, index) => {
+    if (IMAGE_SUBTITLE_CODECS.has(s.codec)) {
+      plan.imageTracks++;
+      const language = languageKey(s.language);
+      const replaced =
+        language === "und" ? external.size > 0 : external.has(language);
+      if (replaced) {
+        plan.strip.push(index);
+        return;
+      }
+      plan.pending.push(language);
+    }
+    plan.keep.push(index);
+    if (flagged(s, plan.stickyDefault)) plan.clearFlags = true;
+  });
+  return plan;
+}
+
+const flagged = (s: Stream, stickyDefault: boolean) =>
+  s.forced || (s.isDefault && !stickyDefault);
+
+export interface RemuxPlan {
+  audio: AudioPlan;
+  subtitles: SubtitleTrackPlan;
+}
+
+export const needsRemux = (plan: RemuxPlan) =>
+  plan.audio.action === "add-ac3" ||
+  plan.subtitles.strip.length > 0 ||
+  plan.subtitles.clearFlags;
+
 export function normalizeLanguage(value: string): string {
   const code = value.toLowerCase().split(/[-_]/)[0];
   return /^[a-z]{2,3}$/.test(code) ? code : "und";
@@ -429,46 +592,48 @@ export function buildRemuxArgs(
   input: string,
   output: string,
   probe: Probe,
-  plan: Extract<AudioPlan, { action: "add-ac3" }>,
+  plan: RemuxPlan,
   container: Container,
 ): string[] {
+  const audioPlan = plan.audio;
   const audio = ofType(probe, "audio");
-  const source = audio[plan.sourceAudioIndex];
   const args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"];
   if (container === "avi") args.push("-fflags", "+genpts");
-  args.push("-i", input);
-  args.push(
-    "-map",
-    "0:v?",
-    "-map",
-    `0:a:${plan.sourceAudioIndex}`,
-    "-map",
-    "0:a",
-  );
-  args.push("-map", "0:s?");
+  args.push("-i", input, "-map", "0:v?");
+  if (audioPlan.action === "add-ac3") {
+    args.push("-map", `0:a:${audioPlan.sourceAudioIndex}`);
+  }
+  args.push("-map", "0:a?");
+  for (const index of plan.subtitles.keep) args.push("-map", `0:s:${index}`);
   if (container === "matroska") args.push("-map", "0:t?");
   args.push("-map_metadata", "0", "-map_chapters", "0", "-c", "copy");
-  if (plan.encode) {
-    args.push(
-      "-c:a:0",
-      "ac3",
-      "-b:a:0",
-      plan.bitrate,
-      "-ac:a:0",
-      `${plan.channels}`,
-      "-ar:a:0",
-      "48000",
-    );
-    for (const key of Object.keys(source.tags)) {
-      if (STAT_TAG.test(key)) args.push("-metadata:s:a:0", `${key}=`);
+  if (audioPlan.action === "add-ac3") {
+    if (audioPlan.encode) {
+      args.push(
+        "-c:a:0",
+        "ac3",
+        "-b:a:0",
+        audioPlan.bitrate,
+        "-ac:a:0",
+        `${audioPlan.channels}`,
+        "-ar:a:0",
+        "48000",
+      );
+      const source = audio[audioPlan.sourceAudioIndex];
+      for (const key of Object.keys(source.tags)) {
+        if (STAT_TAG.test(key)) args.push("-metadata:s:a:0", `${key}=`);
+      }
+    }
+    args.push("-disposition:a:0", "default");
+    args.push("-metadata:s:a:0", `language=${audioPlan.language}`);
+    args.push("-metadata:s:a:0", `title=${audioPlan.title}`);
+    for (let i = 1; i <= audio.length; i++) {
+      args.push(`-disposition:a:${i}`, "-default");
     }
   }
-  args.push("-disposition:a:0", "default");
-  args.push("-metadata:s:a:0", `language=${plan.language}`);
-  args.push("-metadata:s:a:0", `title=${plan.title}`);
-  for (let i = 1; i <= audio.length; i++) {
-    args.push(`-disposition:a:${i}`, "-default");
-  }
+  plan.subtitles.keep.forEach((_, output) => {
+    args.push(`-disposition:s:${output}`, "-default-forced");
+  });
   if (container === "matroska") {
     args.push("-default_mode", "passthrough", "-max_interleave_delta", "0");
   }
@@ -479,10 +644,75 @@ export function buildRemuxArgs(
 const close = (a: number | null, b: number | null) =>
   a === null || b === null || Math.abs(a - b) <= DURATION_TOLERANCE_SECONDS;
 
+const streamBytes = (s: Stream): number | null => {
+  const key = Object.keys(s.tags).find((k) =>
+    /^NUMBER_OF_BYTES(-.*)?$/i.test(k),
+  );
+  const bytes =
+    key === undefined ? Number.NaN : Number.parseInt(s.tags[key], 10);
+  return Number.isFinite(bytes) ? bytes : null;
+};
+
+function minimumSize(before: Probe, plan: RemuxPlan): number {
+  const subtitles = ofType(before, "subtitle");
+  let removed = 0;
+  for (const index of plan.subtitles.strip) {
+    const bytes = streamBytes(subtitles[index]);
+    if (bytes === null) return before.sizeBytes * UNKNOWN_STRIP_SIZE_RATIO;
+    removed += bytes;
+  }
+  return (before.sizeBytes - removed) * MIN_SIZE_RATIO;
+}
+
+function verifyAudio(
+  audioBefore: Stream[],
+  audioAfter: Stream[],
+  plan: AudioPlan,
+): string[] {
+  const problems: string[] = [];
+  if (plan.action === "none") {
+    if (audioAfter.length !== audioBefore.length) {
+      problems.push(
+        `audio streams ${audioAfter.length} != ${audioBefore.length}`,
+      );
+      return problems;
+    }
+    audioBefore.forEach((b, i) => {
+      const a = audioAfter[i];
+      if (a.codec !== b.codec || a.isDefault !== b.isDefault) {
+        problems.push(`audio ${i} changed: ${a.codec}/${a.isDefault}`);
+      }
+    });
+    return problems;
+  }
+  if (audioAfter.length !== audioBefore.length + 1) {
+    problems.push(
+      `audio streams ${audioAfter.length} != ${audioBefore.length + 1}`,
+    );
+    return problems;
+  }
+  const [added, ...originals] = audioAfter;
+  if (added.codec !== "ac3" || added.channels !== plan.channels) {
+    problems.push(
+      `first audio is ${added.codec} ${added.channels}ch, not ac3 ${plan.channels}ch`,
+    );
+  }
+  if (!added.isDefault) problems.push("new ac3 track is not default");
+  originals.forEach((a, i) => {
+    if (a.codec !== audioBefore[i].codec) {
+      problems.push(
+        `audio ${i + 1} codec ${a.codec} != ${audioBefore[i].codec}`,
+      );
+    }
+    if (a.isDefault) problems.push(`original audio ${i} is still default`);
+  });
+  return problems;
+}
+
 export function verifyRemux(
   before: Probe,
   after: Probe,
-  plan: Extract<AudioPlan, { action: "add-ac3" }>,
+  plan: RemuxPlan,
 ): string[] {
   const problems: string[] = [];
   if (!close(before.durationSeconds, after.durationSeconds)) {
@@ -490,7 +720,7 @@ export function verifyRemux(
       `duration ${after.durationSeconds}s differs from ${before.durationSeconds}s`,
     );
   }
-  if (after.sizeBytes < before.sizeBytes * MIN_SIZE_RATIO) {
+  if (after.sizeBytes < minimumSize(before, plan)) {
     problems.push(`size ${after.sizeBytes} shrank from ${before.sizeBytes}`);
   }
   const videoBefore = ofType(before, "video");
@@ -519,35 +749,25 @@ export function verifyRemux(
       }
     });
   }
-  const audioBefore = ofType(before, "audio");
-  const audioAfter = ofType(after, "audio");
-  if (audioAfter.length !== audioBefore.length + 1) {
-    problems.push(
-      `audio streams ${audioAfter.length} != ${audioBefore.length + 1}`,
-    );
-  } else {
-    const [added, ...originals] = audioAfter;
-    if (added.codec !== "ac3" || added.channels !== plan.channels) {
-      problems.push(
-        `first audio is ${added.codec} ${added.channels}ch, not ac3 ${plan.channels}ch`,
-      );
-    }
-    if (!added.isDefault) problems.push("new ac3 track is not default");
-    originals.forEach((a, i) => {
-      if (a.codec !== audioBefore[i].codec) {
-        problems.push(
-          `audio ${i + 1} codec ${a.codec} != ${audioBefore[i].codec}`,
-        );
-      }
-      if (a.isDefault) problems.push(`original audio ${i} is still default`);
-    });
+  problems.push(
+    ...verifyAudio(ofType(before, "audio"), ofType(after, "audio"), plan.audio),
+  );
+  const subtitlesBefore = ofType(before, "subtitle");
+  const expected = plan.subtitles.keep.map((i) => subtitlesBefore[i].codec);
+  const subtitlesAfter = ofType(after, "subtitle");
+  const now = subtitlesAfter.map((s) => s.codec);
+  if (expected.join(",") !== now.join(",")) {
+    problems.push(`subtitle streams [${now}] != [${expected}]`);
   }
-  for (const type of ["subtitle", "attachment"]) {
-    const was = ofType(before, type).map((s) => s.codec);
-    const now = ofType(after, type).map((s) => s.codec);
-    if (was.join(",") !== now.join(",")) {
-      problems.push(`${type} streams [${now}] != [${was}]`);
-    }
+  if (subtitlesAfter.some((s) => flagged(s, plan.subtitles.stickyDefault))) {
+    problems.push("a subtitle stream is still default or forced");
+  }
+  const attachmentsBefore = ofType(before, "attachment").map((s) => s.codec);
+  const attachmentsAfter = ofType(after, "attachment").map((s) => s.codec);
+  if (attachmentsBefore.join(",") !== attachmentsAfter.join(",")) {
+    problems.push(
+      `attachment streams [${attachmentsAfter}] != [${attachmentsBefore}]`,
+    );
   }
   return problems;
 }
@@ -589,6 +809,7 @@ export function hookTarget(
 
 const HELP = `Usage: bun media-normalize.ts [--dry-run] [--concurrency N] [--min-age-minutes N] PATH...
        bun media-normalize.ts --drain
+       bun media-normalize.ts --queue PATH...
 
 Adds a default AC3 track in front of non-AC3 default audio (originals kept)
 and extracts text subtitles and closed captions to Plex-named .srt sidecars.
@@ -618,11 +839,13 @@ export function readRunConfig(
   const paths: string[] = [];
   let dryRun = env.DRY_RUN === "true";
   let drain = false;
+  let queue = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") return "help";
     if (arg === "--dry-run") dryRun = true;
     else if (arg === "--drain") drain = true;
+    else if (arg === "--queue") queue = true;
     else if (arg.startsWith("--")) {
       const value = argv[i + 1];
       if (value === undefined) throw new Error(`${arg} needs a value`);
@@ -638,6 +861,7 @@ export function readRunConfig(
   return {
     dryRun,
     drain,
+    queue,
     paths,
     concurrency: Math.max(1, concurrency),
     minAgeMinutes: positive(
@@ -843,6 +1067,16 @@ async function extractClosedCaptions(
   }
 }
 
+async function sidecarLanguages(media: string): Promise<Set<string>> {
+  const names = await readdir(dirname(media));
+  const languages = new Set<string>();
+  for (const name of names) {
+    const language = sidecarLanguage(media, name);
+    if (language) languages.add(language);
+  }
+  return languages;
+}
+
 async function existingSidecars(media: string): Promise<string[]> {
   const prefix = `${basename(media, extname(media))}.`;
   const names = await readdir(dirname(media));
@@ -947,7 +1181,7 @@ async function replaceOriginal(
   media: string,
   lock: string,
   probe: Probe,
-  plan: Extract<AudioPlan, { action: "add-ac3" }>,
+  plan: RemuxPlan,
   original: Original,
   ctx: RunContext,
 ): Promise<void> {
@@ -970,6 +1204,15 @@ async function replaceOriginal(
   if (process.getuid?.() === 0) await chown(lock, original.uid, original.gid);
   await rename(lock, media);
 }
+
+const imageState = (plan: SubtitleTrackPlan): ImageSubtitleState | undefined =>
+  plan.imageTracks > 0
+    ? {
+        tracks: plan.imageTracks,
+        stripped: plan.strip.length,
+        pending: plan.pending.length,
+      }
+    : undefined;
 
 export async function processFile(
   media: string,
@@ -1011,60 +1254,95 @@ export async function processFile(
     }
     const probe = await ctx.tools.probe(media);
     const audio = planAudio(probe);
-    const subtitles = planSubtitles(probe, config.subtitleLanguages);
-    const sourceCodec =
-      audio.action === "add-ac3" ? audio.sourceCodec : undefined;
-    const added =
-      audio.action === "add-ac3" ? addedBytes(audio, probe) : undefined;
+    const jobs = planSubtitles(probe, config.subtitleLanguages);
+    const hasImageSubtitles = ofType(probe, "subtitle").some((s) =>
+      IMAGE_SUBTITLE_CODECS.has(s.codec),
+    );
+    const audioFields =
+      audio.action === "add-ac3"
+        ? {
+            sourceCodec: audio.sourceCodec,
+            addedBytes: addedBytes(audio, probe),
+          }
+        : {};
 
     if (config.dryRun) {
-      const sidecars = await plannedSidecars(media, subtitles);
-      if (audio.action === "none" && sidecars.length === 0) {
-        return result("unchanged", { reason: audio.reason });
+      const sidecars = await plannedSidecars(media, jobs);
+      const external = await sidecarLanguages(media);
+      for (const job of jobs) external.add(languageKey(job.language));
+      const plan = {
+        audio,
+        subtitles: planSubtitleTracks(probe, external, container),
+      };
+      const image = imageState(plan.subtitles);
+      const fields = { ...(image ? { imageSubtitles: image } : {}) };
+      if (!needsRemux(plan) && sidecars.length === 0) {
+        return result("unchanged", {
+          ...fields,
+          ...(audio.action === "none" ? { reason: audio.reason } : {}),
+        });
       }
-      return result("planned", {
-        sidecars,
-        ...(sourceCodec ? { sourceCodec, addedBytes: added } : {}),
-      });
+      return result("planned", { sidecars, ...audioFields, ...fields });
     }
 
-    temps = plannedTemps(media, subtitles);
+    temps = plannedTemps(media, jobs);
     const streamOutputs = temps.flatMap(({ job, out }) =>
       job.kind === "stream" ? [{ job, out }] : [],
     );
-    if (audio.action === "add-ac3") {
+    const mode = original.mode & 0o7777;
+    const extractFirst = hasImageSubtitles && temps.length > 0;
+    let sidecars: string[] = [];
+    if (extractFirst) {
+      if (streamOutputs.length > 0) {
+        await ctx.tools.ffmpeg(
+          [...FFMPEG_HEAD, "-i", media, ...subtitleOutputArgs(streamOutputs)],
+          timeoutMs,
+        );
+      }
+      sidecars = await placeSidecars(media, temps, mode, ctx);
+    }
+    const plan: RemuxPlan = {
+      audio,
+      subtitles: planSubtitleTracks(
+        probe,
+        await sidecarLanguages(media),
+        container,
+      ),
+    };
+    const remuxing = needsRemux(plan);
+    const extraOutputs = extractFirst ? [] : subtitleOutputArgs(streamOutputs);
+    if (remuxing) {
       await ctx.tools.ffmpeg(
         [
-          ...buildRemuxArgs(media, lock, probe, audio, container),
-          ...subtitleOutputArgs(streamOutputs),
+          ...buildRemuxArgs(media, lock, probe, plan, container),
+          ...extraOutputs,
         ],
         timeoutMs,
       );
-    } else if (streamOutputs.length > 0) {
+    } else if (extraOutputs.length > 0) {
       await ctx.tools.ffmpeg(
-        [...FFMPEG_HEAD, "-i", media, ...subtitleOutputArgs(streamOutputs)],
+        [...FFMPEG_HEAD, "-i", media, ...extraOutputs],
         timeoutMs,
       );
     }
-    const sidecars = await placeSidecars(
-      media,
-      temps,
-      original.mode & 0o7777,
-      ctx,
-    );
+    if (!extractFirst) sidecars = await placeSidecars(media, temps, mode, ctx);
     let status: FileResult["status"] = "unchanged";
-    if (audio.action === "add-ac3") {
-      await replaceOriginal(media, lock, probe, audio, original, ctx);
+    if (remuxing) {
+      await replaceOriginal(media, lock, probe, plan, original, ctx);
       locked = false;
       status = "remuxed";
     }
+    const image = imageState(plan.subtitles);
     const done = result(status, {
       sidecars,
-      ...(sourceCodec ? { sourceCodec, addedBytes: added } : {}),
+      ...audioFields,
+      ...(image ? { imageSubtitles: image } : {}),
       ...(audio.action === "none" ? { reason: audio.reason } : {}),
     });
-    const after = await stat(media);
-    await ctx.state?.record(media, after.size, after.mtimeMs);
+    if (!image?.pending) {
+      const after = await stat(media);
+      await ctx.state?.record(media, after.size, after.mtimeMs);
+    }
     if (status === "remuxed" || sidecars.length > 0) {
       try {
         await ctx.afterChange(media, done);
@@ -1107,6 +1385,9 @@ export interface Summary {
   skipReasons: Record<string, number>;
   sidecars: number;
   addedBytes: number;
+  imageSubtitleFiles: number;
+  imageSubtitleFilesReplaced: number;
+  imageSubtitleFilesPending: number;
 }
 
 const bump = (counts: Record<string, number>, key: string) => {
@@ -1121,6 +1402,9 @@ export function summarize(results: FileResult[]): Summary {
     skipReasons: {},
     sidecars: 0,
     addedBytes: 0,
+    imageSubtitleFiles: 0,
+    imageSubtitleFilesReplaced: 0,
+    imageSubtitleFilesPending: 0,
   };
   for (const r of results) {
     bump(summary.byStatus, r.status);
@@ -1131,6 +1415,11 @@ export function summarize(results: FileResult[]): Summary {
     summary.sidecars += r.sidecars.length;
     if (r.status === "remuxed" || r.status === "planned") {
       summary.addedBytes += r.addedBytes ?? 0;
+    }
+    if (r.imageSubtitles) {
+      summary.imageSubtitleFiles++;
+      if (r.imageSubtitles.pending > 0) summary.imageSubtitleFilesPending++;
+      else summary.imageSubtitleFilesReplaced++;
     }
   }
   return summary;
@@ -1541,29 +1830,37 @@ const queueEntryPath = (queueDir: string, path: string) =>
     `${createHash("sha256").update(path).digest("hex").slice(0, 32)}.json`,
   );
 
+interface QueueEntry {
+  path: string;
+  app: string;
+  id: number;
+}
+
 async function enqueue(
-  target: Extract<HookTarget, { kind: "arr" }>,
+  entries: QueueEntry[],
   config: RunConfig,
   log: Logger,
 ): Promise<number> {
   await mkdir(config.queueDir, { recursive: true });
-  await writeFile(
-    queueEntryPath(config.queueDir, target.path),
-    JSON.stringify({ path: target.path, app: target.app, id: target.id }),
-  );
+  for (const entry of entries) {
+    await writeFile(
+      queueEntryPath(config.queueDir, entry.path),
+      JSON.stringify(entry),
+    );
+  }
   await mkdir(dirname(config.logFile), { recursive: true });
   const out = openSync(config.logFile, "a");
   try {
     const child = spawn(process.execPath, [import.meta.path, "--drain"], {
       detached: true,
       stdio: ["ignore", out, out],
-      env: { ...process.env, ARR_APP: target.app },
+      env: process.env,
     });
     child.unref();
   } finally {
     closeSync(out);
   }
-  log("info", "queued", { path: target.path, app: target.app });
+  for (const { path, app } of entries) log("info", "queued", { path, app });
   return 0;
 }
 
@@ -1660,7 +1957,19 @@ export async function main(
     }
     if (target?.kind === "nzbget")
       return await nzbget(target.directory, config, http);
-    if (target?.kind === "arr") return await enqueue(target, config, log);
+    if (target?.kind === "arr") {
+      const { path, app, id } = target;
+      return await enqueue([{ path, app, id }], config, log);
+    }
+    if (config.queue) {
+      if (config.paths.length === 0) throw new Error("--queue needs a PATH");
+      const entries = config.paths.map((path) => ({
+        path,
+        app: config.arrApp,
+        id: 0,
+      }));
+      return await enqueue(entries, config, log);
+    }
     if (config.drain) return await drain(config, log, http);
     if (config.paths.length === 0)
       throw new Error("no PATH given (see --help)");
