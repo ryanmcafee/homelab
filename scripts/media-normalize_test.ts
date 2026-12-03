@@ -241,6 +241,44 @@ test("planAudio prefers the lossless track of equal channels", () => {
   assertEquals(plan.sourceAudioIndex, 1);
 });
 
+test("planAudio copies an existing ac3 track instead of re-encoding it", () => {
+  const plan = addAc3(
+    planAudio(
+      probeOf([
+        video(),
+        stream({ codec: "aac", channels: 2, isDefault: true }),
+        stream({ codec: "ac3", channels: 6 }),
+      ]),
+    ),
+  );
+  assertEquals(plan.encode, false);
+  assertEquals(plan.sourceAudioIndex, 1);
+  assertEquals(plan.channels, 6);
+  assertEquals(plan.title, "Dolby Digital 5.1");
+  const probe = probeOf([
+    video(),
+    stream({ codec: "aac", channels: 2, isDefault: true }),
+    stream({ codec: "ac3", channels: 6 }),
+  ]);
+  const args = buildRemuxArgs("/in.mkv", "/out.mkv", probe, plan, "matroska");
+  assertEquals(args.includes("-c:a:0"), false);
+  assert(args.join(" ").includes("-map 0:a:1 -map 0:a"), args.join(" "));
+});
+
+test("planSubtitles keeps only the listed languages when given", () => {
+  const probe = probeOf([
+    video({ closedCaptions: true }),
+    stream({ type: "subtitle", codec: "subrip", language: "eng" }),
+    stream({ type: "subtitle", codec: "subrip", language: "fre" }),
+    stream({ type: "subtitle", codec: "subrip", language: "" }),
+  ]);
+  assertEquals(
+    planSubtitles(probe, ["eng", "und"]).map((job) => job.language),
+    ["eng", "und", "eng"],
+  );
+  assertEquals(planSubtitles(probe).length, 4);
+});
+
 test("planAudio reports files without audio", () => {
   assertEquals(planAudio(probeOf([video()])).action, "none");
 });
@@ -355,11 +393,10 @@ test("buildRemuxArgs puts the new ac3 first and keeps every original track", () 
     joined,
   );
   assert(
-    joined.includes(
-      "-c:a:0 ac3 -b:a:0 640k -ac:a:0 6 -ar:a:0 48000 -disposition:a:0 default",
-    ),
+    joined.includes("-c:a:0 ac3 -b:a:0 640k -ac:a:0 6 -ar:a:0 48000"),
     joined,
   );
+  assert(joined.includes("-disposition:a:0 default"), joined);
   assert(joined.includes("-disposition:a:1 -default"), joined);
   assert(joined.includes("-disposition:a:2 -default"), joined);
   assert(joined.includes("-metadata:s:a:0 BPS="), joined);
@@ -616,6 +653,33 @@ test("processFile remuxes, verifies and renames over the original", async () => 
   assertEquals(readdirSync(dir), ["Show.S01E01.mkv"]);
   assertEquals(changed, [media]);
   assertEquals(tmp.startsWith(join(dir, ".")), true);
+});
+
+test("processFile extracts subtitles in the same ffmpeg pass as the remux", async () => {
+  const dir = scratch();
+  const media = join(dir, "ep.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([
+    video(),
+    stream({ codec: "eac3", channels: 6, isDefault: true }),
+    stream({ type: "subtitle", codec: "subrip", language: "eng" }),
+  ]);
+  const probes = new Map([[media, before]]);
+  const lock = tempPathFor(media);
+  const calls: string[][] = [];
+  const tools = fakeTools(probes, (args) => {
+    calls.push(args);
+    writeFileSync(lock, "remuxed");
+    probes.set(lock, remuxed(before, planAudio(before)));
+    const sub = args.indexOf("0:s:0");
+    writeFileSync(args[sub + 5], "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
+  });
+  const result = await processFile(media, context(tools));
+  assertEquals(result.status, "remuxed", result.reason);
+  assertEquals(calls.length, 1);
+  assertEquals(calls[0].includes(lock), true);
+  assertEquals(result.sidecars, [join(dir, "ep.eng.srt")]);
+  assertEquals(readdirSync(dir).sort(), ["ep.eng.srt", "ep.mkv"]);
 });
 
 test("processFile keeps the original when verification fails", async () => {

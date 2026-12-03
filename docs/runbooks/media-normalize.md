@@ -11,7 +11,7 @@ dependencies beyond ffmpeg/ffprobe that have the ac3 encoder; tests in
 
 1. **Audio.** When the default audio track (else the first) is not `ac3`, it encodes the best
    track of the same language that is not commentary (most channels, then lossless before lossy)
-   to AC3: 5.1 at 640k from 6+ channels, else stereo at 256k, 48 kHz. The new track is the first,
+   to AC3: 5.1 at 640k from 6+ channels, else stereo at 256k, 48 kHz. An AC3 source track is copied, not re-encoded. The new track is the first,
    default audio track titled `Dolby Digital 5.1`/`2.0`; every original track follows with its
    dispositions minus `default`. Video, subtitles, attachments, chapters and metadata are copied;
    video is never re-encoded. Files whose default audio is already `ac3` are left alone.
@@ -23,7 +23,7 @@ dependencies beyond ffmpeg/ffprobe that have the ac3 encoder; tests in
    the language is unknown, captions as `eng.sdh`. An identical existing sidecar is left alone; a
    different one is never overwritten: the next free `<base>.<n>.<lang>...srt` (n = 2, 3, ...) is
    used, and re-runs land on the same names. PGS and VobSub stay embedded (no OCR); every embedded
-   track also stays in the file.
+   track also stays in the file. When a file is remuxed, its sidecars come from the same ffmpeg pass, so the file is read once.
 
 ## Safety
 
@@ -63,6 +63,7 @@ dry run: bitrate x duration).
 | `MIN_AGE_MINUTES` / `--min-age-minutes` | 60 | Skip recently modified files |
 | `STATE_FILE` | unset | JSONL of finished files (path, size, mtime): a re-run skips them |
 | `EXCLUDE` | unset | Comma-separated path substrings to skip |
+| `SUBTITLE_LANGUAGES` | all | Comma-separated sidecar languages as tagged (`eng,und`) |
 | `FFMPEG`, `FFPROBE`, `FFMPEG_LIBRARY_PATH` | PATH | Binaries; with a library path both run through its `ld-linux-x86-64.so.2` |
 | `PLEX_URL`, `PLEX_TOKEN` | unset | Session check and folder refresh |
 | `ARR_APP`, `ARR_URL`, `ARR_API_KEY` | unset | Queue check and rescan (`CONFIG_XML` for the key) |

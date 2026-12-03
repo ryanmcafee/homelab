@@ -10,7 +10,7 @@
  * Per file:
  * 1. Audio: when the default (else first) audio track is not ac3, encodes the
  *    best same-language, non-commentary track to AC3 (5.1 at 640k from 6+
- *    channels, else stereo at 256k) and remuxes it in as the first, default
+ *    channels, else stereo at 256k; an AC3 source is copied) and remuxes it in as the first, default
  *    audio track. Every original track follows, no longer default; video,
  *    subtitles, attachments, chapters and metadata are copied. The container
  *    and file name never change (mkv, mp4/m4v/mov, avi, ts); others are skipped.
@@ -41,6 +41,7 @@
  *   MIN_AGE_MINUTES         skip files modified more recently (default 60)
  *   LOCK_STALE_MINUTES      an older temp file is a dead run's (default 360)
  *   EXCLUDE                 comma-separated path substrings to skip
+ *   SUBTITLE_LANGUAGES      comma-separated sidecar languages as tagged (eng,und); default all
  *   STATE_FILE              JSONL of processed files (path, size, mtime); resumes a walk
  *   FFMPEG, FFPROBE         binaries (default ffmpeg, ffprobe on PATH)
  *   FFMPEG_LIBRARY_PATH     run both through <dir>/ld-linux-x86-64.so.2 with this library path
@@ -147,7 +148,8 @@ export type AudioPlan =
       action: "add-ac3";
       sourceAudioIndex: number;
       sourceCodec: string;
-      channels: 6 | 2;
+      encode: boolean;
+      channels: number;
       bitrate: string;
       language: string;
       title: string;
@@ -196,6 +198,7 @@ export interface RunConfig {
   minAgeMinutes: number;
   lockStaleMinutes: number;
   exclude: string[];
+  subtitleLanguages: string[];
   paths: string[];
   drain: boolean;
   stateFile: string;
@@ -338,16 +341,22 @@ export function planAudio(probe: Probe): AudioPlan {
       audio.indexOf(a) - audio.indexOf(b),
   )[0];
   const surround = best.channels >= 6;
+  const encode = best.codec !== "ac3";
+  const channels = encode ? (surround ? 6 : 2) : best.channels;
   return {
     action: "add-ac3",
     sourceAudioIndex: audio.indexOf(best),
     sourceCodec: best.codec,
-    channels: surround ? 6 : 2,
+    encode,
+    channels,
     bitrate: surround ? SURROUND_BITRATE : STEREO_BITRATE,
     language: normalizeLanguage(best.language),
-    title: surround ? "Dolby Digital 5.1" : "Dolby Digital 2.0",
+    title: `Dolby Digital ${channelLabel(channels)}`,
   };
 }
+
+const channelLabel = (channels: number) =>
+  channels === 6 ? "5.1" : channels === 2 ? "2.0" : `${channels}ch`;
 
 export function normalizeLanguage(value: string): string {
   const code = value.toLowerCase().split(/[-_]/)[0];
@@ -357,7 +366,10 @@ export function normalizeLanguage(value: string): string {
 const isSdh = (s: Stream) =>
   s.hearingImpaired || /\b(sdh|cc|hearing)\b/i.test(s.title);
 
-export function planSubtitles(probe: Probe): SubtitleJob[] {
+export function planSubtitles(
+  probe: Probe,
+  languages: string[] = [],
+): SubtitleJob[] {
   const jobs: SubtitleJob[] = ofType(probe, "subtitle").flatMap(
     (s, subtitleIndex): SubtitleJob[] =>
       TEXT_SUBTITLE_CODECS.has(s.codec)
@@ -376,7 +388,9 @@ export function planSubtitles(probe: Probe): SubtitleJob[] {
   if (ofType(probe, "video").some((s) => s.closedCaptions)) {
     jobs.push({ kind: "cc", language: "eng", forced: false, sdh: true });
   }
-  return jobs;
+  return languages.length === 0
+    ? jobs
+    : jobs.filter((job) => languages.includes(job.language));
 }
 
 export function sidecarPath(
@@ -433,24 +447,22 @@ export function buildRemuxArgs(
   args.push("-map", "0:s?");
   if (container === "matroska") args.push("-map", "0:t?");
   args.push("-map_metadata", "0", "-map_chapters", "0", "-c", "copy");
-  args.push(
-    "-c:a:0",
-    "ac3",
-    "-b:a:0",
-    plan.bitrate,
-    "-ac:a:0",
-    `${plan.channels}`,
-    "-ar:a:0",
-    "48000",
-    "-disposition:a:0",
-    "default",
-  );
-  for (const key of Object.keys(source.tags)) {
-    if (key.toLowerCase() === "language" || key.toLowerCase() === "title") {
-      continue;
+  if (plan.encode) {
+    args.push(
+      "-c:a:0",
+      "ac3",
+      "-b:a:0",
+      plan.bitrate,
+      "-ac:a:0",
+      `${plan.channels}`,
+      "-ar:a:0",
+      "48000",
+    );
+    for (const key of Object.keys(source.tags)) {
+      if (STAT_TAG.test(key)) args.push("-metadata:s:a:0", `${key}=`);
     }
-    if (STAT_TAG.test(key)) args.push("-metadata:s:a:0", `${key}=`);
   }
+  args.push("-disposition:a:0", "default");
   args.push("-metadata:s:a:0", `language=${plan.language}`);
   args.push("-metadata:s:a:0", `title=${plan.title}`);
   for (let i = 1; i <= audio.length; i++) {
@@ -641,6 +653,10 @@ export function readRunConfig(
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean),
+    subtitleLanguages: (env.SUBTITLE_LANGUAGES ?? "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
     stateFile: env.STATE_FILE ?? "",
     ffmpeg: env.FFMPEG || "ffmpeg",
     ffprobe: env.FFPROBE || "ffprobe",
@@ -772,31 +788,27 @@ async function acquireLock(
   return false;
 }
 
-function extractionArgs(
-  input: string,
-  jobs: { job: Extract<SubtitleJob, { kind: "stream" }>; out: string }[],
+const FFMPEG_HEAD = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"];
+
+type StreamJob = Extract<SubtitleJob, { kind: "stream" }>;
+
+interface PlannedSidecar {
+  job: SubtitleJob;
+  out: string;
+}
+
+export function subtitleOutputArgs(
+  outputs: { job: StreamJob; out: string }[],
 ): string[] {
-  const args = [
-    "-hide_banner",
-    "-nostdin",
-    "-loglevel",
-    "error",
-    "-y",
-    "-i",
-    input,
-  ];
-  for (const { job, out } of jobs) {
-    args.push(
-      "-map",
-      `0:s:${job.subtitleIndex}`,
-      "-c:s",
-      "srt",
-      "-f",
-      "srt",
-      out,
-    );
-  }
-  return args;
+  return outputs.flatMap(({ job, out }) => [
+    "-map",
+    `0:s:${job.subtitleIndex}`,
+    "-c:s",
+    "srt",
+    "-f",
+    "srt",
+    out,
+  ]);
 }
 
 async function extractClosedCaptions(
@@ -810,11 +822,7 @@ async function extractClosedCaptions(
     await symlink(media, link);
     await ctx.tools.ffmpeg(
       [
-        "-hide_banner",
-        "-nostdin",
-        "-loglevel",
-        "error",
-        "-y",
+        ...FFMPEG_HEAD,
         "-f",
         "lavfi",
         "-i",
@@ -854,56 +862,45 @@ async function placeSidecar(
   );
 }
 
-async function writeSidecars(
-  media: string,
-  jobs: SubtitleJob[],
-  mode: number,
-  ctx: RunContext,
-): Promise<string[]> {
-  if (jobs.length === 0) return [];
+function plannedTemps(media: string, jobs: SubtitleJob[]): PlannedSidecar[] {
   const dir = dirname(media);
   const base = basename(media);
-  const planned = jobs.map((job, k) => ({
+  return jobs.map((job, k) => ({
     job,
     out: join(dir, `.${base}.sub${k}.tmp.srt`),
   }));
+}
+
+async function placeSidecars(
+  media: string,
+  planned: PlannedSidecar[],
+  mode: number,
+  ctx: RunContext,
+): Promise<string[]> {
   const written: string[] = [];
-  try {
-    const streams = planned.flatMap(({ job, out }) =>
-      job.kind === "stream" ? [{ job, out }] : [],
-    );
-    if (streams.length > 0) {
-      await ctx.tools.ffmpeg(
-        extractionArgs(media, streams),
-        ctx.config.ffmpegTimeoutMinutes * 60_000,
-      );
-    }
-    for (const { job, out } of planned) {
-      if (job.kind === "cc") {
-        try {
-          await extractClosedCaptions(media, out, ctx);
-        } catch (error) {
-          ctx.log("warn", "closed caption extraction failed", {
-            path: media,
-            error: errorMessage(error),
-          });
-          continue;
-        }
-      }
-      const info = await stat(out).catch(() => null);
-      if (!info || info.size === 0) {
-        ctx.log("info", "subtitle track produced no text", {
+  for (const { job, out } of planned) {
+    if (job.kind === "cc") {
+      try {
+        await extractClosedCaptions(media, out, ctx);
+      } catch (error) {
+        ctx.log("warn", "closed caption extraction failed", {
           path: media,
-          language: job.language,
-          kind: job.kind,
+          error: errorMessage(error),
         });
         continue;
       }
-      const placed = await placeSidecar(media, job, out, mode);
-      if (placed) written.push(placed);
     }
-  } finally {
-    await Promise.all(planned.map(({ out }) => rm(out, { force: true })));
+    const info = await stat(out).catch(() => null);
+    if (!info || info.size === 0) {
+      ctx.log("info", "subtitle track produced no text", {
+        path: media,
+        language: job.language,
+        kind: job.kind,
+      });
+      continue;
+    }
+    const placed = await placeSidecar(media, job, out, mode);
+    if (placed) written.push(placed);
   }
   return written;
 }
@@ -926,25 +923,22 @@ const addedBytes = (
       8,
   );
 
-async function remux(
+interface Original {
+  size: number;
+  mtimeMs: number;
+  mode: number;
+  uid: number;
+  gid: number;
+}
+
+async function replaceOriginal(
   media: string,
   lock: string,
   probe: Probe,
   plan: Extract<AudioPlan, { action: "add-ac3" }>,
-  container: Container,
-  original: {
-    size: number;
-    mtimeMs: number;
-    mode: number;
-    uid: number;
-    gid: number;
-  },
+  original: Original,
   ctx: RunContext,
 ): Promise<void> {
-  await ctx.tools.ffmpeg(
-    buildRemuxArgs(media, lock, probe, plan, container),
-    ctx.config.ffmpegTimeoutMinutes * 60_000,
-  );
   const after = await ctx.tools.probe(lock);
   const problems = verifyRemux(probe, after, plan);
   if (problems.length > 0) {
@@ -975,6 +969,7 @@ export async function processFile(
   ): FileResult => ({ path: media, status, sidecars: [], ...extra });
   const skip = (reason: string) => result("skipped", { reason });
   const { config } = ctx;
+  const timeoutMs = config.ffmpegTimeoutMinutes * 60_000;
 
   if (config.exclude.some((part) => media.includes(part)))
     return skip("excluded");
@@ -996,6 +991,7 @@ export async function processFile(
 
   const lock = tempPathFor(media);
   let locked = false;
+  let temps: PlannedSidecar[] = [];
   try {
     if (!config.dryRun) {
       locked = await acquireLock(lock, config.lockStaleMinutes, ctx.log);
@@ -1003,7 +999,7 @@ export async function processFile(
     }
     const probe = await ctx.tools.probe(media);
     const audio = planAudio(probe);
-    const subtitles = planSubtitles(probe);
+    const subtitles = planSubtitles(probe, config.subtitleLanguages);
     const sourceCodec =
       audio.action === "add-ac3" ? audio.sourceCodec : undefined;
     const added =
@@ -1020,15 +1016,33 @@ export async function processFile(
       });
     }
 
-    const sidecars = await writeSidecars(
+    temps = plannedTemps(media, subtitles);
+    const streamOutputs = temps.flatMap(({ job, out }) =>
+      job.kind === "stream" ? [{ job, out }] : [],
+    );
+    if (audio.action === "add-ac3") {
+      await ctx.tools.ffmpeg(
+        [
+          ...buildRemuxArgs(media, lock, probe, audio, container),
+          ...subtitleOutputArgs(streamOutputs),
+        ],
+        timeoutMs,
+      );
+    } else if (streamOutputs.length > 0) {
+      await ctx.tools.ffmpeg(
+        [...FFMPEG_HEAD, "-i", media, ...subtitleOutputArgs(streamOutputs)],
+        timeoutMs,
+      );
+    }
+    const sidecars = await placeSidecars(
       media,
-      subtitles,
+      temps,
       original.mode & 0o7777,
       ctx,
     );
     let status: FileResult["status"] = "unchanged";
     if (audio.action === "add-ac3") {
-      await remux(media, lock, probe, audio, container, original, ctx);
+      await replaceOriginal(media, lock, probe, audio, original, ctx);
       locked = false;
       status = "remuxed";
     }
@@ -1053,6 +1067,7 @@ export async function processFile(
   } catch (error) {
     return result("failed", { reason: errorMessage(error) });
   } finally {
+    await Promise.all(temps.map(({ out }) => rm(out, { force: true })));
     if (locked) await rm(lock, { force: true });
   }
 }
