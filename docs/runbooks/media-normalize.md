@@ -186,3 +186,5 @@ kubectl -n media create job --from=cronjob/sonarr-media-hooks sonarr-media-hooks
 Bazarr (docs/apps/bazarr.md) fetches the missing `.srt` for files whose only subtitles are images and
 runs `media-normalize.ts --queue` on each file it downloads a subtitle for, so a pending file loses
 its image track as soon as its sidecar exists. A backfill run also finishes every pending file.
+OpenSubtitles' daily download limit paces this: weeks for the whole library on a free account
+(docs/apps/bazarr.md). The backfill itself downloads nothing, so it needs no rate limit.

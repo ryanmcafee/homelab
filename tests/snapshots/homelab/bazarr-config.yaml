@@ -23,7 +23,9 @@ data:
      * 3. LANGUAGE enabled and a language profile PROFILE_NAME (created once, other
      *    profiles kept), the default for new series and movies and assigned to
      *    every series and movie that has no profile.
-     * 4. Post-processing: POSTPROCESSING_CMD after each download, which queues the
+     * 4. Embedded PGS and VobSub tracks do not count as subtitles, so Bazarr fetches
+     *    an .srt for files that only have image subtitles.
+     * 5. Post-processing: POSTPROCESSING_CMD after each download, which queues the
      *    media file for media-normalize.ts so its image subtitles are stripped.
      *
      * Idempotent: a compliant Bazarr gets no write. --dry-run reports and writes nothing.
@@ -187,6 +189,9 @@ data:
         fields["opensubtitlescom.password"] = password;
         fields["opensubtitlescom.use_hash"] = true;
       }
+      fields["general.use_embedded_subs"] = true;
+      fields["general.ignore_pgs_subs"] = true;
+      fields["general.ignore_vobsub_subs"] = true;
       fields["general.use_postprocessing"] = true;
       fields["general.postprocessing_cmd"] = desired.postprocessingCmd;
       return fields;
@@ -452,7 +457,7 @@ spec:
             app.kubernetes.io/part-of: bazarr
             app.kubernetes.io/component: settings
           annotations:
-            checksum/script: 810ecf9b6f39d8960f99de938803cfeaaeafa1c743622bc0e81f9ab760e82fc6
+            checksum/script: 2d0e3bb9622d8d7e08ed2e4581093eebf664ea1b2d14692979499be00c83995e
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false

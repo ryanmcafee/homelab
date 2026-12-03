@@ -39,6 +39,8 @@ its config volume on Bazarr's node. A compliant Bazarr gets no write. It keeps:
   `radarr-api-key` Secrets the config charts render from 1Password.
 - The opensubtitles.com provider enabled (other providers are kept) with the account from the
   `opensubtitles` Secret.
+- Embedded PGS and VobSub tracks ignored (`ignore_pgs_subs`, `ignore_vobsub_subs`), so a file whose
+  only English subtitles are images is still missing one and gets an `.srt`.
 - English enabled, a language profile `English` (created once, other profiles kept) as the default
   for new series and movies, and assigned to every series and movie that has no profile.
 - Post-processing on: after each download Bazarr runs
@@ -51,18 +53,23 @@ its config volume on Bazarr's node. A compliant Bazarr gets no write. It keeps:
 
 ## OpenSubtitles account (manual, once)
 
-The legacy opensubtitles.org XML-RPC API stopped issuing new user agents on 2022-06-15
-(https://www.filebot.net/forums/viewtopic.php?p=61644). OpenSubtitles' own help describes the REST
-API at api.opensubtitles.com as its replacement (https://opensubtitles.tawk.help/article/about-the-api);
-it serves the same subtitle database. Bazarr's `opensubtitlescom` provider uses that API with
-Bazarr's own API key (`bazarr/app/get_providers.py`), so only an account is needed:
+Bazarr's `opensubtitlescom` provider talks to the opensubtitles.com REST API, which OpenSubtitles'
+help center presents as the replacement for the older XML-RPC system
+(https://opensubtitles.tawk.help/article/about-the-api). Bazarr sends its own API key
+(`bazarr/app/get_providers.py`), so only an account is needed, no API key:
 
-1. Create an account at https://www.opensubtitles.com (VIP raises the daily download limit; a free
-   account gets a small daily quota, https://opensubtitles.tawk.help/article/getting-started).
+1. Create an account at https://www.opensubtitles.com.
 2. Create the 1Password item `opensubtitles` in the `homelab` vault (`OPENSUBTITLES_1P_PATH`)
    with the fields `username` and `password`.
 3. The operator renders the `opensubtitles` Secret and the next `bazarr-settings` run enables the
    provider. Until then the job logs `no opensubtitles.com account` and fails.
+
+Download limits set the pace. OpenSubtitles' help center gives 5 downloads a day anonymously and
+10 to 20 a day for a free account, up to 1000 for VIP
+(https://opensubtitles.tawk.help/article/getting-started); Bazarr pauses the provider when the
+limit is hit and retries on its next search. The ~300 files that now have only image subtitles,
+plus every episode and movie without an English subtitle, take weeks on a free account and about a
+day with VIP. Each fetched `.srt` finishes its file through the post-processing hook.
 
 ```bash
 kubectl -n media create job --from=cronjob/bazarr-settings bazarr-settings-now

@@ -11,7 +11,9 @@
  * 3. LANGUAGE enabled and a language profile PROFILE_NAME (created once, other
  *    profiles kept), the default for new series and movies and assigned to
  *    every series and movie that has no profile.
- * 4. Post-processing: POSTPROCESSING_CMD after each download, which queues the
+ * 4. Embedded PGS and VobSub tracks do not count as subtitles, so Bazarr fetches
+ *    an .srt for files that only have image subtitles.
+ * 5. Post-processing: POSTPROCESSING_CMD after each download, which queues the
  *    media file for media-normalize.ts so its image subtitles are stripped.
  *
  * Idempotent: a compliant Bazarr gets no write. --dry-run reports and writes nothing.
@@ -175,6 +177,9 @@ export function desiredSettings(
     fields["opensubtitlescom.password"] = password;
     fields["opensubtitlescom.use_hash"] = true;
   }
+  fields["general.use_embedded_subs"] = true;
+  fields["general.ignore_pgs_subs"] = true;
+  fields["general.ignore_vobsub_subs"] = true;
   fields["general.use_postprocessing"] = true;
   fields["general.postprocessing_cmd"] = desired.postprocessingCmd;
   return fields;

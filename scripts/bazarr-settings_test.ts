@@ -61,6 +61,8 @@ test("desiredSettings wires both apps, the provider, defaults and the hook", () 
   assertEquals(fields["general.serie_default_profile"], 3);
   assertEquals(fields["general.movie_default_enabled"], true);
   assertEquals(fields["general.use_postprocessing"], true);
+  assertEquals(fields["general.ignore_pgs_subs"], true);
+  assertEquals(fields["general.ignore_vobsub_subs"], true);
 });
 
 test("desiredSettings leaves the provider alone without credentials", () => {
@@ -236,6 +238,9 @@ test("main writes nothing to a compliant Bazarr", async () => {
         serie_default_profile: 1,
         movie_default_enabled: true,
         movie_default_profile: 1,
+        use_embedded_subs: true,
+        ignore_pgs_subs: true,
+        ignore_vobsub_subs: true,
         use_postprocessing: true,
         postprocessing_cmd:
           "/opt/media-tools/bun /media-normalize/media-normalize.ts --queue {{episode}}",
