@@ -2926,6 +2926,11 @@ spec:
           - envoy-internal
           gatewayNamespace: envoy-gateway-system
           sectionName: plex-direct
+        transcode:
+          enabled: true
+          pvcName: plex-transcode
+          size: 150Gi
+          storageClassName: democratic-csi-ssd
   destination:
     server: https://kubernetes.default.svc
     namespace: media
@@ -3000,6 +3005,9 @@ spec:
             nfs:
               path: /mnt/storage/pictures
               server: truenas.replaceme-domain.com
+          - name: transcode-pvc
+            persistentVolumeClaim:
+              claimName: plex-transcode
         extraVolumeMounts:
           - mountPath: /movies
             name: movies
@@ -3013,6 +3021,8 @@ spec:
           - mountPath: /pictures
             name: pictures
             readOnly: false
+          - mountPath: /transcode/Transcode
+            name: transcode-pvc
         service:
           annotations:
             io.cilium/lb-ipam-ips: 198.51.100.103

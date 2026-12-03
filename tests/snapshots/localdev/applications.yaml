@@ -2653,6 +2653,11 @@ spec:
           - envoy-internal
           gatewayNamespace: envoy-gateway-system
           sectionName: plex-direct
+        transcode:
+          enabled: false
+          pvcName: plex-transcode
+          size: 150Gi
+          storageClassName: local-path
   destination:
     server: https://kubernetes.default.svc
     namespace: media

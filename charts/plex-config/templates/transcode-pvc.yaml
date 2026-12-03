@@ -1,0 +1,16 @@
+{{- if .Values.transcode.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Values.transcode.pvcName }}
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: plex
+    app.kubernetes.io/component: transcode-storage
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.transcode.storageClassName }}
+  resources:
+    requests:
+      storage: {{ .Values.transcode.size }}
+{{- end }}
