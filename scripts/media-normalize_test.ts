@@ -852,6 +852,24 @@ test("readRunConfig reads flags over environment with safe defaults", () => {
   assertEquals(queued.paths, ["/tv/a.mkv"]);
 });
 
+test("readRunConfig reads the Plex token from a file when not set directly", () => {
+  const dir = scratch();
+  const file = join(dir, "plex-token");
+  writeFileSync(file, "secret\n");
+  const fromFile = readRunConfig([], { PLEX_TOKEN_FILE: file });
+  const missing = readRunConfig([], { PLEX_TOKEN_FILE: join(dir, "none") });
+  const direct = readRunConfig([], {
+    PLEX_TOKEN: "env",
+    PLEX_TOKEN_FILE: file,
+  });
+  if (fromFile === "help" || missing === "help" || direct === "help") {
+    throw new Error("help");
+  }
+  assertEquals(fromFile.plexToken, "secret");
+  assertEquals(missing.plexToken, "");
+  assertEquals(direct.plexToken, "env");
+});
+
 test("summarize counts by status, codec and skip reason", () => {
   const results: FileResult[] = [
     {

@@ -107,8 +107,17 @@ spec:
         podOptions:
           defaultAffinity: false
         {{- if .Values.radarr.workload }}
+        {{- $workload := deepCopy .Values.radarr.workload }}
+        {{- if include "homelab.preview.enabled" . }}
+        {{- $inits := dig "main" "podSpec" "initContainers" dict $workload }}
+        {{- range .Values.radarr.previewDisabledInitContainers }}
+        {{- with get $inits . }}
+        {{- $_ := set . "enabled" false }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
         workload:
-          {{- toYaml .Values.radarr.workload | nindent 10 }}
+          {{- toYaml $workload | nindent 10 }}
         {{- end }}
 
         {{- if .Values.radarr.persistence }}
@@ -123,6 +132,13 @@ spec:
 
         {{- if .Values.radarr.TZ }}
         TZ: {{ .Values.radarr.TZ | quote }}
+        {{- end }}
+
+        {{- range $key := list "bunGlibcImage" "ffmpegImage" }}
+        {{- with get $.Values.radarr $key }}
+        {{ $key }}:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         {{- end }}
 
         {{- if .Values.radarr.securityContext }}
