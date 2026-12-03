@@ -2662,7 +2662,7 @@ metadata:
 spec:
   image:
     repository: ghcr.io/paperclipai/paperclip
-    tag: "2026.1117.0"
+    tag: "2026.1202.0"
   # Optional keys of the credentials Secret (the enabled per-provider API keys,
   # then extraSecretEnv) followed by extraEnv; both containers receive spec.env.
   env:
@@ -2697,7 +2697,7 @@ spec:
         value: .cache,.npm/_cacache,.bun/install/cache
       - name: DISK_GUARD_REPORT_SECONDS
         value: "60"
-      image: ghcr.io/paperclipai/paperclip:2026.1117.0
+      image: ghcr.io/paperclipai/paperclip:2026.1202.0
       name: disk-guard
       resources:
         limits:
@@ -2726,7 +2726,7 @@ spec:
       env:
       - name: PAPERCLIP_CONFIG_PATH
         value: /paperclip/instances/default/config.json
-      image: ghcr.io/paperclipai/paperclip:2026.1117.0
+      image: ghcr.io/paperclipai/paperclip:2026.1202.0
       name: config-scrub
       resources:
         limits:
