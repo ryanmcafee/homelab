@@ -1,6 +1,6 @@
 {{- /*
 bazarr (helm pattern), scaffolded by:
-  homelab scaffold app bazarr --pattern helm --namespace media --chart-repo oci://oci.trueforge.org/truecharts --chart-version 27.0.0 --port 6767
+  homelab scaffold app bazarr --pattern helm --namespace media --chart-repo oci://oci.trueforge.org/truecharts --chart-version 24.1.0 --port 6767
 Chart, version, values and smoke URL come from the `bazarr:` block of
 configuration/templates/helm-apps.tmpl; charts/applications/values.yaml only holds
 placeholders. See docs/apps/bazarr.md.

@@ -89,29 +89,30 @@
   .est{animation:est 27s infinite}
   @keyframes glow{0%,33.5%{opacity:0}36%,96%{opacity:.45}100%{opacity:0}}
   .glow{animation:glow 27s infinite}
-  /* host windows: 16 × 3.12% from 45%, the last held until 96% */
-  @keyframes h0{0%,45%{opacity:0}45.3%,47.82%{opacity:1}48.12%,100%{opacity:0}}
-  @keyframes h1{0%,48.12%{opacity:0}48.42%,50.93%{opacity:1}51.23%,100%{opacity:0}}
-  @keyframes h2{0%,51.23%{opacity:0}51.53%,54.05%{opacity:1}54.35%,100%{opacity:0}}
-  @keyframes h3{0%,54.35%{opacity:0}54.65%,57.16%{opacity:1}57.46%,100%{opacity:0}}
-  @keyframes h4{0%,57.46%{opacity:0}57.76%,60.28%{opacity:1}60.58%,100%{opacity:0}}
-  @keyframes h5{0%,60.58%{opacity:0}60.88%,63.39%{opacity:1}63.69%,100%{opacity:0}}
-  @keyframes h6{0%,63.69%{opacity:0}63.99%,66.51%{opacity:1}66.81%,100%{opacity:0}}
-  @keyframes h7{0%,66.81%{opacity:0}67.11%,69.62%{opacity:1}69.92%,100%{opacity:0}}
-  @keyframes h8{0%,69.92%{opacity:0}70.22%,72.74%{opacity:1}73.04%,100%{opacity:0}}
-  @keyframes h9{0%,73.04%{opacity:0}73.34%,75.85%{opacity:1}76.15%,100%{opacity:0}}
-  @keyframes h10{0%,76.15%{opacity:0}76.45%,78.97%{opacity:1}79.27%,100%{opacity:0}}
-  @keyframes h11{0%,79.27%{opacity:0}79.57%,82.08%{opacity:1}82.38%,100%{opacity:0}}
-  @keyframes h12{0%,82.38%{opacity:0}82.68%,85.2%{opacity:1}85.5%,100%{opacity:0}}
-  @keyframes h13{0%,85.5%{opacity:0}85.8%,88.32%{opacity:1}88.62%,100%{opacity:0}}
-  @keyframes h14{0%,88.62%{opacity:0}88.92%,91.44%{opacity:1}91.74%,100%{opacity:0}}
-  @keyframes h15{0%,91.74%{opacity:0}92.04%,95.7%{opacity:1}96%,100%{opacity:0}}
+  /* host windows: 17 × 3% from 45%, the last held until 96% */
+  @keyframes h0{0%,45%{opacity:0}45.3%,47.7%{opacity:1}48%,100%{opacity:0}}
+  @keyframes h1{0%,48%{opacity:0}48.3%,50.7%{opacity:1}51%,100%{opacity:0}}
+  @keyframes h2{0%,51%{opacity:0}51.3%,53.7%{opacity:1}54%,100%{opacity:0}}
+  @keyframes h3{0%,54%{opacity:0}54.3%,56.7%{opacity:1}57%,100%{opacity:0}}
+  @keyframes h4{0%,57%{opacity:0}57.3%,59.7%{opacity:1}60%,100%{opacity:0}}
+  @keyframes h5{0%,60%{opacity:0}60.3%,62.7%{opacity:1}63%,100%{opacity:0}}
+  @keyframes h6{0%,63%{opacity:0}63.3%,65.7%{opacity:1}66%,100%{opacity:0}}
+  @keyframes h7{0%,66%{opacity:0}66.3%,68.7%{opacity:1}69%,100%{opacity:0}}
+  @keyframes h8{0%,69%{opacity:0}69.3%,71.7%{opacity:1}72%,100%{opacity:0}}
+  @keyframes h9{0%,72%{opacity:0}72.3%,74.7%{opacity:1}75%,100%{opacity:0}}
+  @keyframes h10{0%,75%{opacity:0}75.3%,77.7%{opacity:1}78%,100%{opacity:0}}
+  @keyframes h11{0%,78%{opacity:0}78.3%,80.7%{opacity:1}81%,100%{opacity:0}}
+  @keyframes h12{0%,81%{opacity:0}81.3%,83.7%{opacity:1}84%,100%{opacity:0}}
+  @keyframes h13{0%,84%{opacity:0}84.3%,86.7%{opacity:1}87%,100%{opacity:0}}
+  @keyframes h14{0%,87%{opacity:0}87.3%,89.7%{opacity:1}90%,100%{opacity:0}}
+  @keyframes h15{0%,90%{opacity:0}90.3%,92.7%{opacity:1}93%,100%{opacity:0}}
+  @keyframes h16{0%,93%{opacity:0}93.3%,95.7%{opacity:1}96%,100%{opacity:0}}
   .h0{animation:h0 27s infinite}.h1{animation:h1 27s infinite}.h2{animation:h2 27s infinite}
   .h3{animation:h3 27s infinite}.h4{animation:h4 27s infinite}.h5{animation:h5 27s infinite}
   .h6{animation:h6 27s infinite}.h7{animation:h7 27s infinite}.h8{animation:h8 27s infinite}
   .h9{animation:h9 27s infinite}.h10{animation:h10 27s infinite}.h11{animation:h11 27s infinite}
   .h12{animation:h12 27s infinite}.h13{animation:h13 27s infinite}.h14{animation:h14 27s infinite}
-  .h15{animation:h15 27s infinite}
+  .h15{animation:h15 27s infinite}.h16{animation:h16 27s infinite}
   /* verdict badges: after the packet lands (S+2.7) until the window ends */
   @keyframes v0{0%,47.7%{opacity:0}48%,49.2%{opacity:1}49.5%,100%{opacity:0}}
   @keyframes v1{0%,52.2%{opacity:0}52.5%,53.7%{opacity:1}54%,100%{opacity:0}}
@@ -127,35 +128,36 @@
   .v3{animation:v3 27s infinite}.v4{animation:v4 27s infinite}.v5{animation:v5 27s infinite}
   .v6{animation:v6 27s infinite}.v7{animation:v7 27s infinite}.v8{animation:v8 27s infinite}
   .v9{animation:v9 27s infinite}
-  /* e2e suite counter: 27 steps of 1.67% from 45% to 90%, then 27/27 holds */
-  @keyframes c0{0%,45%{opacity:0}45.1%,46.57%{opacity:1}46.67%,100%{opacity:0}}
-  @keyframes c1{0%,46.67%{opacity:0}46.77%,48.23%{opacity:1}48.33%,100%{opacity:0}}
-  @keyframes c2{0%,48.33%{opacity:0}48.43%,49.9%{opacity:1}50%,100%{opacity:0}}
-  @keyframes c3{0%,50%{opacity:0}50.1%,51.57%{opacity:1}51.67%,100%{opacity:0}}
-  @keyframes c4{0%,51.67%{opacity:0}51.77%,53.23%{opacity:1}53.33%,100%{opacity:0}}
-  @keyframes c5{0%,53.33%{opacity:0}53.43%,54.9%{opacity:1}55%,100%{opacity:0}}
-  @keyframes c6{0%,55%{opacity:0}55.1%,56.57%{opacity:1}56.67%,100%{opacity:0}}
-  @keyframes c7{0%,56.67%{opacity:0}56.77%,58.23%{opacity:1}58.33%,100%{opacity:0}}
-  @keyframes c8{0%,58.33%{opacity:0}58.43%,59.9%{opacity:1}60%,100%{opacity:0}}
-  @keyframes c9{0%,60%{opacity:0}60.1%,61.57%{opacity:1}61.67%,100%{opacity:0}}
-  @keyframes c10{0%,61.67%{opacity:0}61.77%,63.23%{opacity:1}63.33%,100%{opacity:0}}
-  @keyframes c11{0%,63.33%{opacity:0}63.43%,64.9%{opacity:1}65%,100%{opacity:0}}
-  @keyframes c12{0%,65%{opacity:0}65.1%,66.57%{opacity:1}66.67%,100%{opacity:0}}
-  @keyframes c13{0%,66.67%{opacity:0}66.77%,68.23%{opacity:1}68.33%,100%{opacity:0}}
-  @keyframes c14{0%,68.33%{opacity:0}68.43%,69.9%{opacity:1}70%,100%{opacity:0}}
-  @keyframes c15{0%,70%{opacity:0}70.1%,71.57%{opacity:1}71.67%,100%{opacity:0}}
-  @keyframes c16{0%,71.67%{opacity:0}71.77%,73.23%{opacity:1}73.33%,100%{opacity:0}}
-  @keyframes c17{0%,73.33%{opacity:0}73.43%,74.9%{opacity:1}75%,100%{opacity:0}}
-  @keyframes c18{0%,75%{opacity:0}75.1%,76.57%{opacity:1}76.67%,100%{opacity:0}}
-  @keyframes c19{0%,76.67%{opacity:0}76.77%,78.23%{opacity:1}78.33%,100%{opacity:0}}
-  @keyframes c20{0%,78.33%{opacity:0}78.43%,79.9%{opacity:1}80%,100%{opacity:0}}
-  @keyframes c21{0%,80%{opacity:0}80.1%,81.57%{opacity:1}81.67%,100%{opacity:0}}
-  @keyframes c22{0%,81.67%{opacity:0}81.77%,83.23%{opacity:1}83.33%,100%{opacity:0}}
-  @keyframes c23{0%,83.33%{opacity:0}83.43%,84.9%{opacity:1}85%,100%{opacity:0}}
-  @keyframes c24{0%,85%{opacity:0}85.1%,86.57%{opacity:1}86.67%,100%{opacity:0}}
-  @keyframes c25{0%,86.67%{opacity:0}86.77%,88.23%{opacity:1}88.33%,100%{opacity:0}}
-  @keyframes c26{0%,88.33%{opacity:0}88.43%,89.9%{opacity:1}90%,100%{opacity:0}}
-  @keyframes c27{0%,90%{opacity:0}90.1%,96%{opacity:1}100%{opacity:0}}
+  /* e2e suite counter: 28 steps of 1.61% from 45% to 90%, then 28/28 holds */
+  @keyframes c0{0%,45%{opacity:0}45.1%,46.51%{opacity:1}46.61%,100%{opacity:0}}
+  @keyframes c1{0%,46.61%{opacity:0}46.71%,48.11%{opacity:1}48.21%,100%{opacity:0}}
+  @keyframes c2{0%,48.21%{opacity:0}48.31%,49.72%{opacity:1}49.82%,100%{opacity:0}}
+  @keyframes c3{0%,49.82%{opacity:0}49.92%,51.33%{opacity:1}51.43%,100%{opacity:0}}
+  @keyframes c4{0%,51.43%{opacity:0}51.53%,52.94%{opacity:1}53.04%,100%{opacity:0}}
+  @keyframes c5{0%,53.04%{opacity:0}53.14%,54.54%{opacity:1}54.64%,100%{opacity:0}}
+  @keyframes c6{0%,54.64%{opacity:0}54.74%,56.15%{opacity:1}56.25%,100%{opacity:0}}
+  @keyframes c7{0%,56.25%{opacity:0}56.35%,57.76%{opacity:1}57.86%,100%{opacity:0}}
+  @keyframes c8{0%,57.86%{opacity:0}57.96%,59.36%{opacity:1}59.46%,100%{opacity:0}}
+  @keyframes c9{0%,59.46%{opacity:0}59.56%,60.97%{opacity:1}61.07%,100%{opacity:0}}
+  @keyframes c10{0%,61.07%{opacity:0}61.17%,62.58%{opacity:1}62.68%,100%{opacity:0}}
+  @keyframes c11{0%,62.68%{opacity:0}62.78%,64.19%{opacity:1}64.29%,100%{opacity:0}}
+  @keyframes c12{0%,64.29%{opacity:0}64.39%,65.79%{opacity:1}65.89%,100%{opacity:0}}
+  @keyframes c13{0%,65.89%{opacity:0}65.99%,67.4%{opacity:1}67.5%,100%{opacity:0}}
+  @keyframes c14{0%,67.5%{opacity:0}67.6%,69.01%{opacity:1}69.11%,100%{opacity:0}}
+  @keyframes c15{0%,69.11%{opacity:0}69.21%,70.61%{opacity:1}70.71%,100%{opacity:0}}
+  @keyframes c16{0%,70.71%{opacity:0}70.81%,72.22%{opacity:1}72.32%,100%{opacity:0}}
+  @keyframes c17{0%,72.32%{opacity:0}72.42%,73.83%{opacity:1}73.93%,100%{opacity:0}}
+  @keyframes c18{0%,73.93%{opacity:0}74.03%,75.44%{opacity:1}75.54%,100%{opacity:0}}
+  @keyframes c19{0%,75.54%{opacity:0}75.64%,77.04%{opacity:1}77.14%,100%{opacity:0}}
+  @keyframes c20{0%,77.14%{opacity:0}77.24%,78.65%{opacity:1}78.75%,100%{opacity:0}}
+  @keyframes c21{0%,78.75%{opacity:0}78.85%,80.26%{opacity:1}80.36%,100%{opacity:0}}
+  @keyframes c22{0%,80.36%{opacity:0}80.46%,81.86%{opacity:1}81.96%,100%{opacity:0}}
+  @keyframes c23{0%,81.96%{opacity:0}82.06%,83.47%{opacity:1}83.57%,100%{opacity:0}}
+  @keyframes c24{0%,83.57%{opacity:0}83.67%,85.08%{opacity:1}85.18%,100%{opacity:0}}
+  @keyframes c25{0%,85.18%{opacity:0}85.28%,86.69%{opacity:1}86.79%,100%{opacity:0}}
+  @keyframes c26{0%,86.79%{opacity:0}86.89%,88.29%{opacity:1}88.39%,100%{opacity:0}}
+  @keyframes c27{0%,88.39%{opacity:0}88.49%,89.9%{opacity:1}90%,100%{opacity:0}}
+  @keyframes c28{0%,90%{opacity:0}90.1%,96%{opacity:1}100%{opacity:0}}
   .c0{animation:c0 27s infinite}.c1{animation:c1 27s infinite}.c2{animation:c2 27s infinite}
   .c3{animation:c3 27s infinite}.c4{animation:c4 27s infinite}.c5{animation:c5 27s infinite}
   .c6{animation:c6 27s infinite}.c7{animation:c7 27s infinite}.c8{animation:c8 27s infinite}
@@ -165,7 +167,7 @@
   .c18{animation:c18 27s infinite}.c19{animation:c19 27s infinite}.c20{animation:c20 27s infinite}
   .c21{animation:c21 27s infinite}.c22{animation:c22 27s infinite}.c23{animation:c23 27s infinite}
   .c24{animation:c24 27s infinite}.c25{animation:c25 27s infinite}.c26{animation:c26 27s infinite}
-  .c27{animation:c27 27s infinite}
+  .c27{animation:c27 27s infinite}.c28{animation:c28 27s infinite}
   /* chainsaw pulse once per host window */
   @keyframes saw{0%,44.5%{opacity:0}
     45.5%{opacity:.6}48%{opacity:0} 50%{opacity:.6}52.5%{opacity:0} 54.5%{opacity:.6}57%{opacity:0}
@@ -195,7 +197,7 @@
   <text class="a21_5" x="28" y="192" fill="#8b949e">    1password operator</text>
   <text class="a23"   x="28" y="209" fill="#8b949e">    environment-config</text>
   <text class="a25"   x="28" y="226"><tspan fill="#8b949e">›</tspan> cmp      <tspan fill="#a371f7">export|helm template</tspan></text>
-  <text class="a26_5" x="28" y="243"><tspan fill="#8b949e">›</tspan> argocd   <tspan fill="#8b949e">100 apps synced</tspan></text>
+  <text class="a26_5" x="28" y="243"><tspan fill="#8b949e">›</tspan> argocd   <tspan fill="#8b949e">101 apps synced</tspan></text>
   <text class="a33"   x="28" y="260"><tspan fill="#8b949e">›</tspan> bgp      <tspan fill="#8b949e">64512 ⇄ 64513</tspan> <tspan fill="#27c93f">up</tspan></text>
   <text class="a36"   x="28" y="277"><tspan fill="#8b949e">›</tspan> unifi    <tspan fill="#8b949e">kube-* forwards</tspan> <tspan fill="#27c93f">✔</tspan></text>
   <text class="a46"   x="28" y="298"><tspan fill="#a371f7">●</tspan> plex.&lt;DOMAIN&gt; <tspan fill="#27c93f">200</tspan> <tspan fill="#8b949e">e2e ✔ smoke ✔</tspan></text>
@@ -215,36 +217,38 @@
   <text class="h13" x="28" y="315"><tspan fill="#2dd4bf">●</tspan> alertmanager.&lt;DOMAIN&gt; <tspan fill="#27c93f">200</tspan> <tspan fill="#8b949e">pushover links</tspan></text>
   <text class="h14" x="28" y="315" font-size="10"><tspan fill="#2dd4bf">●</tspan> lazylibrarian.&lt;DOMAIN&gt; <tspan fill="#27c93f">200</tspan> <tspan fill="#8b949e">e2e ✔ smoke ✔</tspan></text>
   <text class="h15" x="28" y="315"><tspan fill="#2dd4bf">●</tspan> litellm.&lt;DOMAIN&gt; <tspan fill="#27c93f">200</tspan> <tspan fill="#8b949e">e2e ✔ smoke ✔</tspan></text>
+  <text class="h16" x="28" y="315"><tspan fill="#2dd4bf">●</tspan> bazarr.&lt;DOMAIN&gt; <tspan fill="#27c93f">200</tspan> <tspan fill="#8b949e">e2e ✔ smoke ✔</tspan></text>
   <!-- e2e counter -->
   <g fill="#f0883e">
-    <text class="c0"  x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   0/27 suites</text>
-    <text class="c1"  x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   1/27 suites</text>
-    <text class="c2"  x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   2/27 suites</text>
-    <text class="c3"  x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   3/27 suites</text>
-    <text class="c4"  x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   4/27 suites</text>
-    <text class="c5"  x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   5/27 suites</text>
-    <text class="c6"  x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   6/27 suites</text>
-    <text class="c7"  x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   7/27 suites</text>
-    <text class="c8"  x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   8/27 suites</text>
-    <text class="c9"  x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   9/27 suites</text>
-    <text class="c10" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  10/27 suites</text>
-    <text class="c11" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  11/27 suites</text>
-    <text class="c12" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  12/27 suites</text>
-    <text class="c13" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  13/27 suites</text>
-    <text class="c14" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  14/27 suites</text>
-    <text class="c15" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  15/27 suites</text>
-    <text class="c16" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  16/27 suites</text>
-    <text class="c17" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  17/27 suites</text>
-    <text class="c18" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  18/27 suites</text>
-    <text class="c19" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  19/27 suites</text>
-    <text class="c20" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  20/27 suites</text>
-    <text class="c21" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  21/27 suites</text>
-    <text class="c22" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  22/27 suites</text>
-    <text class="c23" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  23/27 suites</text>
-    <text class="c24" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  24/27 suites</text>
-    <text class="c25" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  25/27 suites</text>
-    <text class="c26" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  26/27 suites</text>
-    <text class="c27" x="28" y="335" fill="#27c93f"><tspan fill="#8b949e">›</tspan> chainsaw e2e  27/27 suites ✔</text>
+    <text class="c0 " x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   0/28 suites</text>
+    <text class="c1 " x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   1/28 suites</text>
+    <text class="c2 " x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   2/28 suites</text>
+    <text class="c3 " x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   3/28 suites</text>
+    <text class="c4 " x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   4/28 suites</text>
+    <text class="c5 " x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   5/28 suites</text>
+    <text class="c6 " x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   6/28 suites</text>
+    <text class="c7 " x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   7/28 suites</text>
+    <text class="c8 " x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   8/28 suites</text>
+    <text class="c9 " x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e   9/28 suites</text>
+    <text class="c10" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  10/28 suites</text>
+    <text class="c11" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  11/28 suites</text>
+    <text class="c12" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  12/28 suites</text>
+    <text class="c13" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  13/28 suites</text>
+    <text class="c14" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  14/28 suites</text>
+    <text class="c15" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  15/28 suites</text>
+    <text class="c16" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  16/28 suites</text>
+    <text class="c17" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  17/28 suites</text>
+    <text class="c18" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  18/28 suites</text>
+    <text class="c19" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  19/28 suites</text>
+    <text class="c20" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  20/28 suites</text>
+    <text class="c21" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  21/28 suites</text>
+    <text class="c22" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  22/28 suites</text>
+    <text class="c23" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  23/28 suites</text>
+    <text class="c24" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  24/28 suites</text>
+    <text class="c25" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  25/28 suites</text>
+    <text class="c26" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  26/28 suites</text>
+    <text class="c27" x="28" y="335"><tspan fill="#8b949e">›</tspan> chainsaw e2e  27/28 suites</text>
+    <text class="c28" x="28" y="335" fill="#27c93f"><tspan fill="#8b949e">›</tspan> chainsaw e2e  28/28 suites ✔</text>
   </g>
   <text class="a90" x="28" y="366" font-size="10.5" fill="#27c93f">✔ homelab is online. systems nominal.</text>
 </g>
@@ -295,7 +299,7 @@
 <path class="w d26_5" d="M848 180 H860"/>
 <g class="a26_5"><rect class="box" x="860" y="164" width="104" height="32" rx="6"/><text class="n" x="912" y="177" text-anchor="middle">addons · 42</text><text class="n2" x="912" y="189" text-anchor="middle">rendered by cmp</text></g>
 <path class="w d28" d="M964 180 H976"/>
-<g class="a28"><rect class="box" x="976" y="164" width="104" height="32" rx="6"/><text class="n" x="1028" y="177" text-anchor="middle">applications · 18</text><text class="n2" x="1028" y="189" text-anchor="middle">rendered by cmp</text></g>
+<g class="a28"><rect class="box" x="976" y="164" width="104" height="32" rx="6"/><text class="n" x="1028" y="177" text-anchor="middle">applications · 19</text><text class="n2" x="1028" y="189" text-anchor="middle">rendered by cmp</text></g>
 
 <!-- ROW D : network + verify -->
 <circle class="saw" cx="332" cy="244" r="40" fill="#f0883e"/>

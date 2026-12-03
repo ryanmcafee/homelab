@@ -26,7 +26,7 @@ task verify LEVEL=2                      # runs the same suite, reports e2e/<nam
 | `cert-manager/` | The wildcard `Certificate/gateway-wildcard-tls` in `envoy-gateway-system` is Ready |
 | `envoy-gateway/` | Controller `Deployment/envoy-gateway` Available, GatewayClasses Accepted and Gateways `envoy-internal`/`envoy-external` Programmed; a test backend and HTTPRoute on the `https` listener of `envoy-internal` answer 200, the `http` listener answers 301 to https |
 | `istio-gateways/` | Gateways `istio-internal`/`istio-external` in `istio-ingress` Programmed; HTTPRoute `echo` Accepted by `istio-internal` and `envoy-internal`, and `echo.homelab.local` answers 200 through both |
-| `grafana/`, `plex/`, `sonarr/`, `radarr/`, `prowlarr/`, `nzbget/`, `tautulli/`, `lazylibrarian/` | The app's HTTPRoute is Accepted with resolved refs, then HTTP through Envoy Gateway with its `<app>.homelab.local` host |
+| `grafana/`, `plex/`, `sonarr/`, `radarr/`, `prowlarr/`, `nzbget/`, `tautulli/`, `lazylibrarian/`, `bazarr/` | The app's HTTPRoute is Accepted with resolved refs, then HTTP through Envoy Gateway with its `<app>.homelab.local` host |
 | `flaresolverr/` | HTTP straight to the ClusterIP Service (no route) |
 | `mosquitto/` | TCP connect to `mosquitto.home-automation.svc.cluster.local:1883` |
 | `cloudnative-pg/` | 1-instance `Cluster` on `local-path` reaches "Cluster in healthy state" |

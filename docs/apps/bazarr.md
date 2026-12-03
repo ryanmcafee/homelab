@@ -3,7 +3,7 @@
 Pattern: upstream Helm chart (helm), parent chart `charts/applications`. Scaffolded with:
 
 ```bash
-homelab scaffold app bazarr --pattern helm --namespace media --chart-repo oci://oci.trueforge.org/truecharts --chart-version 27.0.0 --port 6767
+homelab scaffold app bazarr --pattern helm --namespace media --chart-repo oci://oci.trueforge.org/truecharts --chart-version 24.1.0 --port 6767
 ```
 
 ## Generated

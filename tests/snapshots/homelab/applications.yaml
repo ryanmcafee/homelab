@@ -1506,7 +1506,7 @@ spec:
   source:
     repoURL: oci.trueforge.org/truecharts
     chart: bazarr
-    targetRevision: "27.0.0"
+    targetRevision: "24.1.0"
     helm:
       releaseName: bazarr
       values: |

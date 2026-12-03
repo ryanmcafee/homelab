@@ -1325,7 +1325,7 @@ openclaw:
 
 # ============================================================================
 # bazarr - upstream Helm chart (scaffolded)
-# homelab scaffold app bazarr --pattern helm --namespace media --chart-repo oci://oci.trueforge.org/truecharts --chart-version 27.0.0 --port 6767
+# homelab scaffold app bazarr --pattern helm --namespace media --chart-repo oci://oci.trueforge.org/truecharts --chart-version 24.1.0 --port 6767
 # Sync Wave: 13
 # ============================================================================
 # Placeholders only: configuration/templates/helm-apps.tmpl generates the real
@@ -1341,7 +1341,7 @@ bazarr:
     name: bazarr
     repo: oci.trueforge.org/truecharts
     # Placeholder; configuration/versions.yaml charts.bazarr wins at render time.
-    version: "27.0.0"
+    version: "24.1.0"
 
   # Handed verbatim to the upstream chart (spec.source.helm.values).
   values: {}
