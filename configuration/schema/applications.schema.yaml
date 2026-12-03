@@ -208,3 +208,8 @@ keys:
     description: PVC name for Grafana config
     required: true
     default: "grafana-config"
+
+  # bazarr (scaffolded by `homelab scaffold app bazarr`)
+  BAZARR_HOSTNAME:
+    description: bazarr hostname
+    const: "bazarr.{{.DOMAIN}}"

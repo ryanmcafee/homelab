@@ -874,6 +874,57 @@ subjects:
     namespace: openclaw-system
 
 ---
+# Source: applications/templates/bazarr.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: smoke-bazarr
+  namespace: media
+  labels:
+    app.kubernetes.io/name: smoke-bazarr
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    argocd.argoproj.io/sync-wave: "13"
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: smoke-bazarr
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: curl
+          image: curlimages/curl:8.23.0
+          env:
+            - name: URL
+              value: "http://bazarr.media.svc.cluster.local:6767/"
+          command: ["sh", "-c"]
+          args:
+            - |
+              code=$(curl -sL --max-redirs 5 -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 10 --retry-all-errors --max-time 20 "$URL")
+              echo "smoke bazarr: $URL -> HTTP $code"
+              case "$code" in 200) exit 0;; *) exit 1;; esac
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+
+---
 # Source: applications/templates/flaresolverr.yaml
 apiVersion: batch/v1
 kind: Job
@@ -1438,6 +1489,105 @@ spec:
 # Source: applications/templates/oci-repositories.yaml
 # OCI Repository configuration for ArgoCD
 # Single repository secret for TrueCharts OCI registry
+
+---
+# Source: applications/templates/bazarr.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bazarr
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "13"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: oci.trueforge.org/truecharts
+    chart: bazarr
+    targetRevision: "27.0.0"
+    helm:
+      releaseName: bazarr
+      values: |
+        TZ: America/New_York
+        persistence:
+          config:
+            enabled: true
+            size: 1Gi
+            storageClass: democratic-csi-iscsi-hdd
+          movies:
+            enabled: true
+            mountPath: /movies
+            path: /mnt/storage/movies
+            server: truenas.replaceme-domain.com
+            type: nfs
+          tv:
+            enabled: true
+            mountPath: /tv
+            path: /mnt/storage/tv
+            server: truenas.replaceme-domain.com
+            type: nfs
+        podOptions:
+          defaultAffinity: false
+        route:
+          main:
+            annotations:
+              external-dns.alpha.kubernetes.io/hostname: bazarr.replaceme-domain.com
+            enabled: true
+            hostnames:
+            - bazarr.replaceme-domain.com
+            kind: HTTPRoute
+            parentRefs:
+            - group: gateway.networking.k8s.io
+              kind: Gateway
+              name: envoy-internal
+              namespace: envoy-gateway-system
+              sectionName: https
+        securityContext:
+          container:
+            runAsGroup: 100
+            runAsUser: 568
+          pod:
+            fsGroup: 100
+        workload:
+          main:
+            podSpec:
+              containers:
+                main:
+                  resources:
+                    limits:
+                      cpu: 500m
+                      memory: 512Mi
+                    requests:
+                      cpu: 100m
+                      memory: 128Mi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: media
+
+  # Ignore TrueCharts dynamic fields and Kubernetes defaults
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.metadata.annotations | to_entries | map(select(.key | startswith("checksum/"))) | from_entries
+      jsonPointers:
+        - /spec/template/spec/hostUsers
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
 
 ---
 # Source: applications/templates/duckdns.yaml

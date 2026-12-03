@@ -1866,3 +1866,98 @@ openclaw:
     enabled: true
     url: http://openclaw.openclaw.svc.cluster.local:18789/healthz
     expect: ["200"]
+
+# ============================================================================
+# bazarr - upstream Helm chart (scaffolded)
+# homelab scaffold app bazarr --pattern helm --namespace media --chart-repo oci://oci.trueforge.org/truecharts --chart-version 27.0.0 --port 6767
+# Sync Wave: 13
+# ============================================================================
+
+bazarr:
+  enabled: true
+  namespace: media
+
+  # ArgoCD source: repoURL (no oci:// scheme for OCI registries), chart name and
+  # version. configuration/versions.yaml charts.bazarr is the only place to bump it.
+  chart:
+    name: bazarr
+    repo: oci.trueforge.org/truecharts
+    version: "{{ index .Versions.Charts "bazarr" }}"
+
+  # Handed verbatim to the upstream chart (spec.source.helm.values), in the
+  # TrueCharts common-library layout (compare the sonarr block).
+  values:
+    # The chart default affinity matches every TrueCharts pod with a "config" PVC, pinning all of them to one node.
+    podOptions:
+      defaultAffinity: false
+    workload:
+      main:
+        podSpec:
+{{- if $localdev }}
+          # Kind nodes run the host architecture; an empty string (the schema rejects null) drops the amd64 pin.
+          nodeSelector:
+            kubernetes.io/arch: ""
+{{- end }}
+          containers:
+            main:
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+    persistence:
+      config:
+        enabled: true
+        storageClass: {{ .Values.STORAGE_CLASS_ISCSI.Value }}
+        size: 1Gi
+      # The libraries at the paths Sonarr, Radarr and Plex use, so Bazarr needs no path mappings.
+      tv:
+        enabled: true
+{{- if $nfsMedia }}
+        type: nfs
+        server: {{ .Values.TRUENAS_HOSTNAME.Value }}
+        path: {{ .Values.MEDIA_TV_PATH.Value }}
+{{- else }}
+        type: emptyDir
+{{- end }}
+        mountPath: /tv
+      movies:
+        enabled: true
+{{- if $nfsMedia }}
+        type: nfs
+        server: {{ .Values.TRUENAS_HOSTNAME.Value }}
+        path: {{ .Values.MEDIA_MOVIES_PATH.Value }}
+{{- else }}
+        type: emptyDir
+{{- end }}
+        mountPath: /movies
+    route:
+      main:
+        enabled: true
+        kind: HTTPRoute
+        annotations:
+          external-dns.alpha.kubernetes.io/hostname: {{ .Values.BAZARR_HOSTNAME.Value }}
+        parentRefs:
+          - group: gateway.networking.k8s.io
+            kind: Gateway
+            name: {{ .Values.GATEWAY_INTERNAL.Value }}
+            namespace: {{ .Values.GATEWAY_NAMESPACE.Value }}
+            sectionName: https
+        hostnames:
+          - {{ .Values.BAZARR_HOSTNAME.Value }}
+    TZ: {{ .Values.TIMEZONE.Value }}
+    securityContext:
+      container:
+        runAsUser: {{ .Values.MEDIA_APP_UID.Value }}
+        runAsGroup: {{ .Values.MEDIA_APP_GID.Value }}
+      pod:
+        fsGroup: {{ .Values.MEDIA_APP_GID.Value }}
+
+  # PostSync smoke hook (charts/applications/templates/_smoke.tpl): curl the
+  # in-cluster Service after sync; expect lists the accepted HTTP codes.
+  smoke:
+    enabled: true
+    url: http://bazarr.media.svc.cluster.local:6767/
+    expect: ["200"]
