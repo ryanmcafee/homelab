@@ -31,6 +31,8 @@ global:
   images:
     curl: "8.23.0"
     bun: "1.4.5-alpine"
+    bunGlibc: "1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643"
+    ffmpeg: "9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702"
 
   # iSCSI target portal (IP:port) handed to the *-config child charts via
   # helm.valuesObject

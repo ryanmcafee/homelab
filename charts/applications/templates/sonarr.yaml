@@ -51,6 +51,10 @@ spec:
         # The media-normalize backfill mounts the same library as Sonarr, so API and Plex paths match.
         {{- $tv := default (dict) .Values.sonarr.persistence.tv }}
         mediaNormalize:
+          image:
+            tag: {{ .Values.global.images.ffmpeg | quote }}
+          bunImage:
+            tag: {{ .Values.global.images.bunGlibc | quote }}
           library:
             type: {{ $tv.type | default "emptyDir" | quote }}
             server: {{ $tv.server | default "" | quote }}

@@ -164,15 +164,15 @@ mediaNormalize:
   securityContext:
     runAsUser: 3000
     runAsGroup: 100
-  # Docker Hub linuxserver/ffmpeg: an ffmpeg with the ac3 encoder on Ubuntu (glibc, so Bun runs).
+  # An ffmpeg with the ac3 encoder on Ubuntu (glibc, so Bun runs); the parent passes versions.yaml images.ffmpeg.
   image:
     repository: linuxserver/ffmpeg
-    tag: "9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702"
+    tag: "9.0-cli-ls84"
     pullPolicy: IfNotPresent
-  # Bun copied into the ffmpeg image; the glibc build, not images.bun (alpine/musl).
+  # Bun copied into the ffmpeg image; the parent passes versions.yaml images.bun-glibc.
   bunImage:
     repository: oven/bun
-    tag: "1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643"
+    tag: "1.4.5-slim"
     pullPolicy: IfNotPresent
   resources:
     requests:

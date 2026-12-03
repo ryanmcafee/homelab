@@ -1611,7 +1611,8 @@ data:
      *    with its mode, only if the original did not change meanwhile.
      * 3. Subtitles: text subtitles (subrip, ass/ssa, mov_text, webvtt) and EIA-608
      *    closed captions become `<base>.<lang>[.forced][.sdh].srt` sidecars; an
-     *    existing different sidecar is never overwritten: the next free
+     *    sidecar with the same text under any `<base>.*.srt` name (Sonarr/Radarr's
+     *    imported extras) counts as present; an existing different one is never overwritten: the next free
      *    `<base>.<n>.<lang>...srt` is used, and an identical one is left alone.
      *    Image subtitles (PGS, VobSub) stay embedded only.
      * 4. Skips files modified within MIN_AGE_MINUTES, files Plex is playing and
@@ -2432,12 +2433,23 @@ data:
       }
     }
     
+    async function existingSidecars(media: string): Promise<string[]> {
+      const prefix = `${basename(media, extname(media))}.`;
+      const names = await readdir(dirname(media));
+      return names
+        .filter((name) => name.startsWith(prefix) && name.endsWith(".srt"))
+        .map((name) => join(dirname(media), name));
+    }
+    
     async function placeSidecar(
       media: string,
       job: SubtitleJob,
       extracted: string,
       mode: number,
     ): Promise<string | null> {
+      for (const existing of await existingSidecars(media)) {
+        if (await sameBytes(existing, extracted)) return null;
+      }
       for (let ordinal = 1; ordinal <= MAX_SIDECAR_ORDINAL; ordinal++) {
         const target = sidecarPath(media, job, ordinal);
         if (!(await exists(target))) {
@@ -7660,7 +7672,7 @@ spec:
             app.kubernetes.io/part-of: sonarr
             app.kubernetes.io/component: media-normalize
           annotations:
-            checksum/script: d69a18d764efdfb97230c3f8d69edf392b88d84f9e1aa899e509040a7564805c
+            checksum/script: e8fb33c8e77b96a50d6557b55150dc94e804f311d8b092fb517be4c46697f620
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
