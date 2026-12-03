@@ -821,6 +821,28 @@ test("processFile writes sidecars without overwriting a different one", async ()
   ]);
 });
 
+test("processFile treats an identical sidecar under another name as present", async () => {
+  const dir = scratch();
+  const media = join(dir, "Show - S01E01.mkv");
+  writeFileSync(media, "original");
+  writeFileSync(join(dir, "Show - S01E01.en.srt"), "track 0:s:0");
+  const before = probeOf([
+    video(),
+    stream({ codec: "ac3", isDefault: true }),
+    stream({ type: "subtitle", codec: "subrip", language: "eng" }),
+  ]);
+  const tools = fakeTools(new Map([[media, before]]), (args) => {
+    const i = args.indexOf("0:s:0");
+    writeFileSync(args[i + 5], "track 0:s:0");
+  });
+  const result = await processFile(media, context(tools));
+  assertEquals(result.sidecars, []);
+  assertEquals(readdirSync(dir).sort(), [
+    "Show - S01E01.en.srt",
+    "Show - S01E01.mkv",
+  ]);
+});
+
 test("processFile skips a file the state store already recorded", async () => {
   const dir = scratch();
   const media = join(dir, "ep.mkv");
