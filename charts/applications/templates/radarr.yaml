@@ -59,6 +59,17 @@ spec:
             runAsGroup: {{ $container.runAsGroup | default 100 }}
           image:
             tag: {{ .Values.global.images.bun | quote }}
+        # The media-normalize backfill mounts the same library as Radarr, so API and Plex paths match.
+        mediaNormalize:
+          image:
+            tag: {{ .Values.global.images.ffmpeg | quote }}
+          bunImage:
+            tag: {{ .Values.global.images.bunGlibc | quote }}
+          library:
+            type: {{ $movies.type | default "emptyDir" | quote }}
+            server: {{ $movies.server | default "" | quote }}
+            path: {{ $movies.path | default "" | quote }}
+            mountPath: {{ $movies.mountPath | default "/movies" | quote }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ .Values.radarr.namespace }}

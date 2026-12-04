@@ -45,6 +45,8 @@ global:
   images:
     curl: "{{ index .Versions.Images "curl" }}"
     bun: "{{ index .Versions.Images "bun" }}"
+    bunGlibc: "{{ index .Versions.Images "bun-glibc" }}"
+    ffmpeg: "{{ index .Versions.Images "ffmpeg" }}"
 
   # iSCSI target portal (IP:port) handed to the *-config child charts via
   # helm.valuesObject

@@ -320,6 +320,12 @@ images:
   # Runtime of the paperclip agent health exporter (charts/paperclip files/paperclip-exporter.ts).
   # renovate: datasource=docker depName=oven/bun
   bun: "1.4.5-alpine"
+  # Glibc Bun copied next to ffmpeg for media-normalize.ts (images.bun is musl and cannot run there).
+  # renovate: datasource=docker depName=oven/bun
+  bun-glibc: "1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643"
+  # ffmpeg with the ac3 encoder for media-normalize.ts: the backfill image, bundled into NZBGet, Sonarr and Radarr.
+  # renovate: datasource=docker depName=linuxserver/ffmpeg
+  ffmpeg: "9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702"
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   cloudnative-pg-postgresql: "18.6"
   # renovate: datasource=docker depName=clickhouse/clickhouse-server
