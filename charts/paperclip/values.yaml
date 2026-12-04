@@ -330,6 +330,13 @@ agentPolicy:
   secretKey: PAPERCLIP_API_KEY
   maxConcurrentRuns: 1
   schedule: "*/5 * * * *"
+  # Per request attempt, and extra attempts for a GET that times out or gets a
+  # 502/503/504 (backoff 1 s, 2 s). Paperclip's p99 reaches ~9.5 s under
+  # heartbeat_runs load. Worst case is two sequential GET rounds of
+  # (1 + requestRetries) * requestTimeoutMs plus one PATCH: keep it below
+  # activeDeadlineSeconds in templates/agent-policy.yaml (240 s).
+  requestTimeoutMs: 30000
+  requestRetries: 2
   resources:
     requests:
       cpu: 10m

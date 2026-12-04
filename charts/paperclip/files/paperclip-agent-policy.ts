@@ -14,7 +14,12 @@
  *   PAPERCLIP_API_KEY    board API key (Secret paperclip-exporter)
  *   MAX_CONCURRENT_RUNS  cap per agent, 1-50 (default 1)
  *   DRY_RUN              "true" logs the changes without applying them
- *   REQUEST_TIMEOUT_MS   per request (default 10000)
+ *   REQUEST_TIMEOUT_MS   per request attempt (default 30000)
+ *   REQUEST_RETRIES      extra attempts for a GET that times out, fails on the
+ *                        network or answers 502/503/504, 0-10 (default 2)
+ *   RETRY_DELAY_MS       backoff before retry n is n * this (default 1000)
+ *
+ * PATCH is never retried: a failed one is counted and the next run repairs it.
  */
 
 export interface Agent {
@@ -28,6 +33,8 @@ export interface PolicyConfig {
   apiKey: string;
   maxConcurrentRuns: number;
   requestTimeoutMs: number;
+  maxRetries: number;
+  retryDelayMs: number;
   dryRun: boolean;
 }
 export interface PolicyResult {
@@ -40,6 +47,17 @@ export type Logger = (msg: string) => void;
 type Json = Record<string, unknown>;
 
 const PAPERCLIP_MAX_CONCURRENT_RUNS = 50;
+const MAX_REQUEST_RETRIES = 10;
+const RETRYABLE_STATUS = new Set([502, 503, 504]);
+
+class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 
 function isRecord(value: unknown): value is Json {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -79,12 +97,14 @@ export function plannedRuntimeConfig(
   return { ...current, heartbeat: { ...heartbeat, maxConcurrentRuns } };
 }
 
-async function request(
+async function attempt(
   cfg: PolicyConfig,
   method: "GET" | "PATCH",
   path: string,
   body?: Json,
 ): Promise<unknown> {
+  // One timeout covers the headers and the body of this attempt.
+  const signal = AbortSignal.timeout(cfg.requestTimeoutMs);
   const res = await fetch(`${cfg.baseUrl}${path}`, {
     method,
     headers: {
@@ -93,12 +113,48 @@ async function request(
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(cfg.requestTimeoutMs),
+    signal,
   });
   if (!res.ok) {
-    throw new Error(`${method} ${path}: HTTP ${res.status} ${res.statusText}`);
+    throw new HttpError(
+      `${method} ${path}: HTTP ${res.status} ${res.statusText}`,
+      res.status,
+    );
   }
   return res.json();
+}
+
+// Timeouts, aborts, network errors (fetch throws TypeError) and gateway errors
+// are transient; any other HTTP status (401, 403, 404, ...) is not.
+function isTransient(err: unknown): boolean {
+  if (err instanceof HttpError) return RETRYABLE_STATUS.has(err.status);
+  if (err instanceof TypeError) return true;
+  return (
+    err instanceof Error &&
+    (err.name === "TimeoutError" || err.name === "AbortError")
+  );
+}
+
+async function request(
+  cfg: PolicyConfig,
+  method: "GET" | "PATCH",
+  path: string,
+  log: Logger,
+  body?: Json,
+): Promise<unknown> {
+  const attempts = method === "GET" ? cfg.maxRetries + 1 : 1;
+  for (let n = 1; ; n++) {
+    try {
+      return await attempt(cfg, method, path, body);
+    } catch (err) {
+      if (n >= attempts || !isTransient(err)) throw err;
+      const detail = err instanceof Error ? err.message : String(err);
+      log(
+        `${method} ${path} attempt ${n}/${attempts} failed: ${detail}; retrying`,
+      );
+      await Bun.sleep(cfg.retryDelayMs * n);
+    }
+  }
 }
 
 async function applyAgent(
@@ -115,9 +171,13 @@ async function applyAgent(
     return true;
   }
   try {
-    await request(cfg, "PATCH", `/agents/${encodeURIComponent(agent.id)}`, {
-      runtimeConfig,
-    });
+    await request(
+      cfg,
+      "PATCH",
+      `/agents/${encodeURIComponent(agent.id)}`,
+      log,
+      { runtimeConfig },
+    );
     log(`set maxConcurrentRuns=${cfg.maxConcurrentRuns} on ${label}`);
     return true;
   } catch (err) {
@@ -137,7 +197,7 @@ export async function enforce(
     );
   }
   const companies = records(
-    await request(cfg, "GET", "/companies"),
+    await request(cfg, "GET", "/companies", log),
     "companies",
   )
     .filter((c) => c["status"] === "active")
@@ -150,6 +210,7 @@ export async function enforce(
             cfg,
             "GET",
             `/companies/${encodeURIComponent(id)}/agents`,
+            log,
           ),
         ),
       ),
@@ -179,12 +240,15 @@ function intEnv(
   key: string,
   fallback: number,
   max = Number.MAX_SAFE_INTEGER,
+  min = 1,
 ): number {
   const raw = env[key];
   if (raw === undefined || raw === "") return fallback;
   const value = Number(raw);
-  if (!Number.isInteger(value) || value <= 0 || value > max) {
-    throw new Error(`${key} must be an integer from 1 to ${max}, got "${raw}"`);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(
+      `${key} must be an integer from ${min} to ${max}, got "${raw}"`,
+    );
   }
   return value;
 }
@@ -203,7 +267,9 @@ export function readConfig(
       1,
       PAPERCLIP_MAX_CONCURRENT_RUNS,
     ),
-    requestTimeoutMs: intEnv(env, "REQUEST_TIMEOUT_MS", 10000),
+    requestTimeoutMs: intEnv(env, "REQUEST_TIMEOUT_MS", 30000),
+    maxRetries: intEnv(env, "REQUEST_RETRIES", 2, MAX_REQUEST_RETRIES, 0),
+    retryDelayMs: intEnv(env, "RETRY_DELAY_MS", 1000),
     dryRun: env["DRY_RUN"] === "true",
   };
 }
