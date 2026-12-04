@@ -4335,7 +4335,7 @@ data:
         args.push(`-disposition:s:${output}`, "-default-forced");
       });
       if (container === "matroska") {
-        args.push("-default_mode", "passthrough", "-max_interleave_delta", "0");
+        args.push("-default_mode", "passthrough");
       }
       args.push("-max_muxing_queue_size", "4096", "-f", container, output);
       return args;
@@ -4846,7 +4846,7 @@ data:
             "-f",
             "lavfi",
             "-i",
-            `movie=${link}[out0+subcc]`,
+            `movie=${link}:dec_threads=2[out0+subcc]`,
             "-map",
             "0:s",
             "-c:s",
@@ -5048,6 +5048,7 @@ data:
           locked = await acquireLock(lock, config.lockStaleMinutes, ctx.log);
           if (!locked) return skip("locked");
         }
+        ctx.log("info", "processing", { path: media });
         const probe = await ctx.tools.probe(media);
         const audio = planAudio(probe);
         const jobs = planSubtitles(probe, config.subtitleLanguages);
@@ -5470,7 +5471,17 @@ data:
         for (;;) {
           const next = await iterator.next();
           if (next.done) return;
-          results.push(await work(next.value));
+          const path = next.value;
+          results.push(
+            await work(path).catch(
+              (error): FileResult => ({
+                path,
+                status: "failed",
+                sidecars: [],
+                reason: errorMessage(error),
+              }),
+            ),
+          );
         }
       };
       await Promise.all(Array.from({ length: concurrency }, worker));
@@ -10227,7 +10238,7 @@ spec:
             app.kubernetes.io/part-of: radarr
             app.kubernetes.io/component: media-normalize
           annotations:
-            checksum/script: d00092b5409bb5d3b4641e5893d4f8a7f501d1193185f549837af998e381653f
+            checksum/script: bc31e5a7de3eb02e2d6091311e738d940af49b5d4d32c6c1a66600ddc98c927a
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false

@@ -195,6 +195,9 @@ jobs:
       - name: ArgoCD health Lua fixtures
         run: task test:health
 
+      - name: ffmpeg for the media-normalize real-file tests
+        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+
       # Every script in scripts/ is TypeScript run by Bun and is the automation
       # this repo runs; a formatting or type error there breaks a task, not a
       # chart, so it is checked here rather than nowhere.

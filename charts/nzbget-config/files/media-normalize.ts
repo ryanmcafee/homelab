@@ -652,7 +652,7 @@ export function buildRemuxArgs(
     args.push(`-disposition:s:${output}`, "-default-forced");
   });
   if (container === "matroska") {
-    args.push("-default_mode", "passthrough", "-max_interleave_delta", "0");
+    args.push("-default_mode", "passthrough");
   }
   args.push("-max_muxing_queue_size", "4096", "-f", container, output);
   return args;
@@ -1163,7 +1163,7 @@ async function extractClosedCaptions(
         "-f",
         "lavfi",
         "-i",
-        `movie=${link}[out0+subcc]`,
+        `movie=${link}:dec_threads=2[out0+subcc]`,
         "-map",
         "0:s",
         "-c:s",
@@ -1365,6 +1365,7 @@ export async function processFile(
       locked = await acquireLock(lock, config.lockStaleMinutes, ctx.log);
       if (!locked) return skip("locked");
     }
+    ctx.log("info", "processing", { path: media });
     const probe = await ctx.tools.probe(media);
     const audio = planAudio(probe);
     const jobs = planSubtitles(probe, config.subtitleLanguages);
@@ -1787,7 +1788,17 @@ export async function runPool(
     for (;;) {
       const next = await iterator.next();
       if (next.done) return;
-      results.push(await work(next.value));
+      const path = next.value;
+      results.push(
+        await work(path).catch(
+          (error): FileResult => ({
+            path,
+            status: "failed",
+            sidecars: [],
+            reason: errorMessage(error),
+          }),
+        ),
+      );
     }
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
