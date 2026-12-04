@@ -5550,7 +5550,7 @@ spec:
   source:
     repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
     chart: opentelemetry-collector
-    targetRevision: "0.183.2"
+    targetRevision: "0.184.1"
     helm:
       releaseName: otel-collector-agent
       values: |
@@ -5704,7 +5704,7 @@ spec:
   source:
     repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
     chart: opentelemetry-collector
-    targetRevision: "0.183.2"
+    targetRevision: "0.184.1"
     helm:
       releaseName: otel-collector-cluster
       values: |
@@ -5824,7 +5824,7 @@ spec:
   source:
     repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
     chart: opentelemetry-collector
-    targetRevision: "0.183.2"
+    targetRevision: "0.184.1"
     helm:
       releaseName: otel-collector-gateway
       values: |
