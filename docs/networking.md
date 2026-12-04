@@ -241,6 +241,7 @@ Generated from `tests/snapshots/homelab/*.yaml` by `task docs:check -- --fix`
 | `plex.<DOMAIN>` | envoy-external | Chart | `plex` |
 | `alertmanager.<DOMAIN>` | envoy-internal | Chart | `kube-prometheus-stack` |
 | `argocd.<DOMAIN>` | envoy-internal | Chart | `argocd` |
+| `bazarr.<DOMAIN>` | envoy-internal | Chart | `bazarr` |
 | `echo.<DOMAIN>` | envoy-internal | HTTPRoute | `echo` |
 | `grafana.<DOMAIN>` | envoy-internal | Chart | `kube-prometheus-stack` |
 | `hubble.<DOMAIN>` | envoy-internal | Chart | `cilium-config` |

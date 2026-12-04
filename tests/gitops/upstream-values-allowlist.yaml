@@ -107,6 +107,10 @@ allow:
     path: persistence
     reason: >-
       Same TrueCharts common library volume spawner; see the flaresolverr entry.
+  - chart: bazarr
+    path: persistence
+    reason: >-
+      Same TrueCharts common library volume spawner; see the flaresolverr entry.
   - chart: tautulli
     path: persistence
     reason: >-
@@ -146,6 +150,11 @@ allow:
       Same TrueCharts common library workload spawner; see the flaresolverr
       entry.
   - chart: sonarr
+    path: workload.main.podSpec
+    reason: >-
+      Same TrueCharts common library workload spawner; see the flaresolverr
+      entry.
+  - chart: bazarr
     path: workload.main.podSpec
     reason: >-
       Same TrueCharts common library workload spawner; see the flaresolverr

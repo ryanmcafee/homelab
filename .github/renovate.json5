@@ -187,6 +187,7 @@
         'oci.trueforge.org/truecharts/home-assistant',
         'oci.trueforge.org/truecharts/mosquitto',
         'oci.trueforge.org/truecharts/flaresolverr',
+        'oci.trueforge.org/truecharts/bazarr',
       ],
       matchDatasources: [
         'docker',

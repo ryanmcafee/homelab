@@ -44,14 +44,14 @@ syncs the Applications that do not require real hardware, so its count is smalle
 the production total below.
 
 ```bash
-task localdev:up        # Kind → ArgoCD → 70 Applications synced from your working tree
+task localdev:up        # Kind → ArgoCD → 71 Applications synced from your working tree
 task localdev:report    # Show health and differences from main
 task localdev:down      # Delete the cluster; keep the registry caches
 ```
 
 Open ArgoCD at [localhost:8080](http://localhost:8080) with the `admin` account. The
 password is in `argocd-initial-admin-secret`. On macOS, run `task localdev:ui` first.
-Run `task verify LEVEL=2` to execute the 27 chainsaw suites against the cluster.
+Run `task verify LEVEL=2` to execute the 28 chainsaw suites against the cluster.
 
 To check that the toolchain can be installed from committed HEAD in a clean Linux
 container, run `task toolchain:check`.
@@ -91,7 +91,7 @@ Setup asks for confirmation at each phase. Without the production environment fl
 
 ## What's running
 
-The lab has 42 addons and 18 applications, with 100 ArgoCD Applications in all.
+The lab has 42 addons and 19 applications, with 101 ArgoCD Applications in all.
 A few examples:
 
 - **Media:** Plex, Sonarr, Radarr, Prowlarr, NZBGet, Tautulli, LazyLibrarian, and FlareSolverr.

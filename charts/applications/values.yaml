@@ -1318,3 +1318,29 @@ openclaw:
     enabled: true
     url: http://openclaw.openclaw.svc.cluster.local:18789/healthz
     expect: ["200"]
+
+# ============================================================================
+# bazarr - upstream Helm chart (scaffolded)
+# homelab scaffold app bazarr --pattern helm --namespace media --chart-repo oci://oci.trueforge.org/truecharts --chart-version 24.1.0 --port 6767
+# Sync Wave: 13
+# ============================================================================
+# Placeholders only: configuration/templates/helm-apps.tmpl generates the real
+# values for every environment (the CMP in homelab, values-localdev.yaml in Kind).
+
+bazarr:
+  enabled: false
+  namespace: media
+
+  # ArgoCD source: repoURL (no oci:// scheme for OCI registries), chart name and
+  # version. configuration/versions.yaml charts.bazarr is the only place to bump it.
+  chart:
+    name: bazarr
+    repo: oci.trueforge.org/truecharts
+    # Placeholder; configuration/versions.yaml charts.bazarr wins at render time.
+    version: "24.1.0"
+
+  # Handed verbatim to the upstream chart (spec.source.helm.values).
+  values: {}
+
+  smoke:
+    enabled: false
