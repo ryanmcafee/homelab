@@ -3268,7 +3268,7 @@ data:
             "-f",
             "lavfi",
             "-i",
-            `movie=${link}[out0+subcc]`,
+            `movie=${link}:dec_threads=2[out0+subcc]`,
             "-map",
             "0:s",
             "-c:s",
@@ -3470,6 +3470,7 @@ data:
           locked = await acquireLock(lock, config.lockStaleMinutes, ctx.log);
           if (!locked) return skip("locked");
         }
+        ctx.log("info", "processing", { path: media });
         const probe = await ctx.tools.probe(media);
         const audio = planAudio(probe);
         const jobs = planSubtitles(probe, config.subtitleLanguages);
@@ -8516,7 +8517,7 @@ spec:
             app.kubernetes.io/part-of: radarr
             app.kubernetes.io/component: media-normalize
           annotations:
-            checksum/script: f2ce8e745a5d0f46e6a7167974c961d4a9abefdd095530fdbc8632a03e90a54a
+            checksum/script: 828b6ddc2afa0387835bfbb172708027b976585a00d1a130ec826707a4065669
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false

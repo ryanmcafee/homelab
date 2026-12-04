@@ -1044,6 +1044,33 @@ test("processFile extracts subtitles in the same ffmpeg pass as the remux", asyn
   assertEquals(readdirSync(dir).sort(), ["ep.eng.srt", "ep.mkv"]);
 });
 
+test("processFile logs each file before work starts and caps caption decoder threads", async () => {
+  const dir = scratch();
+  const media = join(dir, "ep.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([
+    video({ closedCaptions: true }),
+    stream({ codec: "ac3", channels: 6, isDefault: true }),
+  ]);
+  const calls: string[][] = [];
+  const tools = fakeTools(new Map([[media, before]]), (args) => {
+    calls.push(args);
+    writeFileSync(args[args.length - 1], "");
+  });
+  const messages: string[] = [];
+  await processFile(
+    media,
+    context(tools, {
+      log: (_level, msg) => {
+        messages.push(msg);
+      },
+    }),
+  );
+  assertEquals(messages[0], "processing");
+  const source = calls.flat().find((arg) => arg.startsWith("movie="));
+  assert(source?.includes(":dec_threads=2[out0+subcc]"), source);
+});
+
 test("processFile keeps the original when verification fails", async () => {
   const dir = scratch();
   const media = join(dir, "movie.mkv");

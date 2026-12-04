@@ -64,8 +64,8 @@ bun charts/sonarr-config/files/media-normalize.ts --dry-run /tv           # plan
 bun charts/sonarr-config/files/media-normalize.ts --concurrency 2 /tv/Show  # do it
 ```
 
-Each file logs one JSON line (`remuxed`, `unchanged`, `planned`, `skipped` with `reason`,
-`failed` with `reason`); the last line is the summary: files by status, remuxes by source codec,
+Each file logs `processing` when work starts and one result line (`remuxed`, `unchanged`,
+`planned`, `skipped` with `reason`, `failed` with `reason`); the last line is the summary: files by status, remuxes by source codec,
 skip reasons, sidecars written (or missing, in a dry run) and the AC3 bytes added (estimated in a
 dry run: bitrate x duration), and the files with image subtitles: total, replaced (all
 stripped or strippable) and pending (waiting for a sidecar).
@@ -114,6 +114,7 @@ These need a new download; the script leaves them untouched and counts them as f
 | `locked` | Another run holds `.<name>.remux.tmp.<ext>`; stale after `LOCK_STALE_MINUTES` |
 | `closed caption extraction failed` | Captions are skipped for that file; audio and text subtitles still run |
 | `no free sidecar name` | 20 different sidecars already exist for one language |
+| Pod `OOMKilled` | A `processing` line with no result names the file; its temp file skips it until `LOCK_STALE_MINUTES` |
 
 ## Backfill
 
