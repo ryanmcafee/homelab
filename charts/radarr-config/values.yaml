@@ -241,3 +241,26 @@ mediaNormalize:
     limits:
       cpu: 4000m
       memory: 2Gi
+
+# Hourly at minute 23, keeps the app wired to media-normalize.ts
+# (files/arr-media-hooks.ts, docs/runbooks/media-normalize.md): Import Extra
+# Files on for extraFileExtensions, and a Custom Script connection hookName
+# running scriptPath (mounted into the app by the parent release) on import
+# and upgrade. Reuses importSweep's app, URL, API key source, user and image.
+mediaHooks:
+  enabled: true
+  schedule: "23 * * * *"
+  # Report the changes and write nothing.
+  dryRun: false
+  hookName: Media Normalize
+  scriptPath: /media-normalize/media-normalize.ts
+  extraFileExtensions: srt
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
