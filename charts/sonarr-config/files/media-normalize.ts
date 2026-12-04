@@ -685,6 +685,7 @@ function verifyAudio(
   audioBefore: Stream[],
   audioAfter: Stream[],
   plan: AudioPlan,
+  positionalDefault: boolean,
 ): string[] {
   const problems: string[] = [];
   if (plan.action === "none") {
@@ -714,7 +715,9 @@ function verifyAudio(
       `first audio is ${added.codec} ${added.channels}ch, not ac3 ${plan.channels}ch`,
     );
   }
-  if (!added.isDefault) problems.push("new ac3 track is not default");
+  if (!added.isDefault && !positionalDefault) {
+    problems.push("new ac3 track is not default");
+  }
   originals.forEach((a, i) => {
     if (a.codec !== audioBefore[i].codec) {
       problems.push(
@@ -767,7 +770,12 @@ export function verifyRemux(
     });
   }
   problems.push(
-    ...verifyAudio(ofType(before, "audio"), ofType(after, "audio"), plan.audio),
+    ...verifyAudio(
+      ofType(before, "audio"),
+      ofType(after, "audio"),
+      plan.audio,
+      after.formatName === "avi",
+    ),
   );
   const subtitlesBefore = ofType(before, "subtitle");
   const expected = plan.subtitles.keep.map((i) => subtitlesBefore[i].codec);
