@@ -10,7 +10,7 @@ node = "26.13.1"
 
 # Infrastructure as Code
 terraform = "1.17.2"
-terragrunt = "1.2.3"
+terragrunt = "1.2.4"
 packer = "latest"
 
 # Every CI workflow installs its tools from this file through jdx/mise-action
