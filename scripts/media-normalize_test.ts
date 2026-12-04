@@ -541,6 +541,24 @@ test("verifyRemux rejects a missing or non-default ac3 track", () => {
   );
 });
 
+test("verifyRemux accepts an avi remux, where the first audio track is the default", () => {
+  const before = probeOf([video(), stream({ codec: "mp3", channels: 2 })], {
+    formatName: "avi",
+  });
+  const plan = addAc3(planAudio(before));
+  const good = remuxed(before, plan);
+  const unflagged = {
+    ...good,
+    streams: good.streams.map((s) => ({ ...s, isDefault: false })),
+  };
+  assertEquals(verifyRemux(before, unflagged, full(before, plan)), []);
+  const reordered = {
+    ...unflagged,
+    streams: [unflagged.streams[0], ...unflagged.streams.slice(1).reverse()],
+  };
+  assert(verifyRemux(before, reordered, full(before, plan)).length > 0);
+});
+
 test("languageKey and sidecarLanguage match ISO 639-1 and 639-2 names", () => {
   assertEquals(languageKey("eng"), "en");
   assertEquals(languageKey("fre"), "fr");
