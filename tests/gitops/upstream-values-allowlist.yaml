@@ -171,6 +171,26 @@ allow:
     reason: >-
       imageSelector root key of the install-ffmpeg init container
       (media-normalize); see the sevenZipImage entry.
+  - chart: sonarr
+    path: bunGlibcImage
+    reason: >-
+      imageSelector root key of the install-bun init container (media-normalize);
+      see the nzbget sevenZipImage entry.
+  - chart: sonarr
+    path: ffmpegImage
+    reason: >-
+      imageSelector root key of the install-ffmpeg init container
+      (media-normalize); see the nzbget sevenZipImage entry.
+  - chart: radarr
+    path: bunGlibcImage
+    reason: >-
+      imageSelector root key of the install-bun init container (media-normalize);
+      see the nzbget sevenZipImage entry.
+  - chart: radarr
+    path: ffmpegImage
+    reason: >-
+      imageSelector root key of the install-ffmpeg init container
+      (media-normalize); see the nzbget sevenZipImage entry.
   - chart: mosquitto
     path: service.main
     reason: >-

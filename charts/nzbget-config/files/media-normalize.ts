@@ -58,6 +58,7 @@
  *   MEDIA_NORMALIZE_CATEGORIES  NZBGet categories to normalize (NZBPO_CATEGORIES wins); default all
  *   FFMPEG_TIMEOUT_MINUTES  per ffmpeg run (default 240)
  *   PLEX_URL, PLEX_TOKEN    Plex sessions and folder refresh (optional)
+ *   PLEX_TOKEN_FILE         token file when PLEX_TOKEN is unset (an optional Secret volume)
  *   ARR_APP, ARR_URL        sonarr | radarr and its URL (optional; hooks default to localhost)
  *   ARR_API_KEY             else <ApiKey> from CONFIG_XML (default /config/config.xml)
  *   QUEUE_DIR               hook queue (default /config/media-normalize/queue)
@@ -868,6 +869,15 @@ export function subtitleLanguages(value: string | undefined): string[] {
   return listed.includes("all") ? [] : [...new Set(listed.map(languageKey))];
 }
 
+function readTokenFile(path: string | undefined): string {
+  if (!path) return "";
+  try {
+    return readFileSync(path, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
 export function readRunConfig(
   argv: string[],
   env: Record<string, string | undefined>,
@@ -927,7 +937,7 @@ export function readRunConfig(
       "FFMPEG_TIMEOUT_MINUTES",
     ),
     plexUrl: (env.PLEX_URL ?? "").replace(/\/+$/, ""),
-    plexToken: env.PLEX_TOKEN ?? "",
+    plexToken: env.PLEX_TOKEN || readTokenFile(env.PLEX_TOKEN_FILE),
     arrApp: env.ARR_APP ?? "",
     arrUrl: (env.ARR_URL ?? "").replace(/\/+$/, ""),
     arrApiKey: env.ARR_API_KEY ?? "",

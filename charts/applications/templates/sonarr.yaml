@@ -97,8 +97,17 @@ spec:
         podOptions:
           defaultAffinity: false
         {{- if .Values.sonarr.workload }}
+        {{- $workload := deepCopy .Values.sonarr.workload }}
+        {{- if include "homelab.preview.enabled" . }}
+        {{- $inits := dig "main" "podSpec" "initContainers" dict $workload }}
+        {{- range .Values.sonarr.previewDisabledInitContainers }}
+        {{- with get $inits . }}
+        {{- $_ := set . "enabled" false }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
         workload:
-          {{- toYaml .Values.sonarr.workload | nindent 10 }}
+          {{- toYaml $workload | nindent 10 }}
         {{- end }}
 
         {{- if .Values.sonarr.persistence }}
@@ -113,6 +122,13 @@ spec:
 
         {{- if .Values.sonarr.TZ }}
         TZ: {{ .Values.sonarr.TZ | quote }}
+        {{- end }}
+
+        {{- range $key := list "bunGlibcImage" "ffmpegImage" }}
+        {{- with get $.Values.sonarr $key }}
+        {{ $key }}:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         {{- end }}
 
         {{- if .Values.sonarr.securityContext }}

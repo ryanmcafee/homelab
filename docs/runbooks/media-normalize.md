@@ -157,3 +157,18 @@ hook or the backfill. Previews do not deploy `nzbget-config`: the mount is optio
 kubectl -n media logs deploy/nzbget -c nzbget-init-install-ffmpeg     # "bundled ffmpeg and ffprobe"
 kubectl -n media logs deploy/nzbget | rg 'Media Normalize'            # per-download results
 ```
+
+## Sonarr/Radarr hook
+
+Sonarr and Radarr can run the same script as a Custom Script on import and upgrade, which catches files that bypassed NZBGet (manual imports, other clients, upgrades).
+Their releases mount `<app>-media-normalize` (the backfill's ConfigMap, mode 0755) at
+`/media-normalize`, put Bun on `PATH` from the same `install-bun`/`install-ffmpeg` init containers as
+NZBGet, and mount the `plex` Secret's `plex-token` at `/plex` (all optional, so previews and localdev
+start without them). The hook only queues the file in `/config/media-normalize/queue` and starts a
+detached `--drain` that processes the queue one file at a time, so an import never waits for a
+remux; output goes to `/config/logs/media-normalize.log`. Entries left by a restart are drained by
+the next import, and the backfill covers anything else.
+
+```bash
+kubectl -n media exec deploy/sonarr -c sonarr -- tail -f /config/logs/media-normalize.log
+```

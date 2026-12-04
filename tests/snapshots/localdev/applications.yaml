@@ -3103,6 +3103,15 @@ spec:
                       cpu: 50m
                       memory: 64Mi
                 main:
+                  env:
+                    ARR_URL: http://localhost:7878
+                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+                    FFMPEG: /opt/media-tools/bin/ffmpeg
+                    FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
+                    FFPROBE: /opt/media-tools/bin/ffprobe
+                    PATH: /opt/media-tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+                    PLEX_TOKEN_FILE: /plex/plex-token
+                    PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
                   resources:
                     limits:
                       cpu: 1000m
@@ -3110,6 +3119,26 @@ spec:
                     requests:
                       cpu: 75m
                       memory: 512Mi
+              initContainers:
+                install-bun:
+                  command:
+                  - cp
+                  - /usr/local/bin/bun
+                  - /opt/media-tools/bun
+                  enabled: true
+                  imageSelector: bunGlibcImage
+                  type: init
+                install-ffmpeg:
+                  command:
+                  - /opt/media-tools/bun
+                  - /scripts/media-normalize.ts
+                  - --bundle-ffmpeg
+                  - /opt/media-tools
+                  enabled: true
+                  env:
+                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+                  imageSelector: ffmpegImage
+                  type: init
               nodeSelector:
                 kubernetes.io/arch: ""
         persistence:
@@ -3125,12 +3154,54 @@ spec:
             path: /mnt/storage/downloads
             server: truenas.example.com
             type: emptyDir
+          media-normalize:
+            defaultMode: "0755"
+            enabled: true
+            expandObjectName: false
+            objectName: radarr-media-normalize
+            optional: true
+            targetSelector:
+              main:
+                install-ffmpeg:
+                  mountPath: /scripts
+                  readOnly: true
+                main:
+                  mountPath: /media-normalize
+                  readOnly: true
+            type: configmap
+          media-tools:
+            enabled: true
+            size: 1Gi
+            targetSelector:
+              main:
+                install-bun:
+                  mountPath: /opt/media-tools
+                install-ffmpeg:
+                  mountPath: /opt/media-tools
+                main:
+                  mountPath: /opt/media-tools
+                  readOnly: true
+            type: emptyDir
           movies:
             enabled: true
             mountPath: /movies
             path: /mnt/storage/movies
             server: truenas.example.com
             type: emptyDir
+          plex-token:
+            enabled: true
+            expandObjectName: false
+            items:
+            - key: plex-token
+              path: plex-token
+            objectName: plex
+            optional: true
+            targetSelector:
+              main:
+                main:
+                  mountPath: /plex
+                  readOnly: true
+            type: secret
         route:
           main:
             annotations:
@@ -3145,6 +3216,14 @@ spec:
               namespace: envoy-gateway-system
               sectionName: https
         TZ: "America/New_York"
+        bunGlibcImage:
+          pullPolicy: IfNotPresent
+          repository: oven/bun
+          tag: 1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
+        ffmpegImage:
+          pullPolicy: IfNotPresent
+          repository: linuxserver/ffmpeg
+          tag: 9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702
         securityContext:
           container:
             runAsGroup: 100
@@ -3279,6 +3358,15 @@ spec:
                       cpu: 50m
                       memory: 64Mi
                 main:
+                  env:
+                    ARR_URL: http://localhost:8989
+                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+                    FFMPEG: /opt/media-tools/bin/ffmpeg
+                    FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
+                    FFPROBE: /opt/media-tools/bin/ffprobe
+                    PATH: /opt/media-tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+                    PLEX_TOKEN_FILE: /plex/plex-token
+                    PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
                   resources:
                     limits:
                       cpu: 1000m
@@ -3286,6 +3374,26 @@ spec:
                     requests:
                       cpu: 75m
                       memory: 512Mi
+              initContainers:
+                install-bun:
+                  command:
+                  - cp
+                  - /usr/local/bin/bun
+                  - /opt/media-tools/bun
+                  enabled: true
+                  imageSelector: bunGlibcImage
+                  type: init
+                install-ffmpeg:
+                  command:
+                  - /opt/media-tools/bun
+                  - /scripts/media-normalize.ts
+                  - --bundle-ffmpeg
+                  - /opt/media-tools
+                  enabled: true
+                  env:
+                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+                  imageSelector: ffmpegImage
+                  type: init
               nodeSelector:
                 kubernetes.io/arch: ""
         persistence:
@@ -3301,6 +3409,48 @@ spec:
             path: /mnt/storage/downloads
             server: truenas.example.com
             type: emptyDir
+          media-normalize:
+            defaultMode: "0755"
+            enabled: true
+            expandObjectName: false
+            objectName: sonarr-media-normalize
+            optional: true
+            targetSelector:
+              main:
+                install-ffmpeg:
+                  mountPath: /scripts
+                  readOnly: true
+                main:
+                  mountPath: /media-normalize
+                  readOnly: true
+            type: configmap
+          media-tools:
+            enabled: true
+            size: 1Gi
+            targetSelector:
+              main:
+                install-bun:
+                  mountPath: /opt/media-tools
+                install-ffmpeg:
+                  mountPath: /opt/media-tools
+                main:
+                  mountPath: /opt/media-tools
+                  readOnly: true
+            type: emptyDir
+          plex-token:
+            enabled: true
+            expandObjectName: false
+            items:
+            - key: plex-token
+              path: plex-token
+            objectName: plex
+            optional: true
+            targetSelector:
+              main:
+                main:
+                  mountPath: /plex
+                  readOnly: true
+            type: secret
           tv:
             enabled: true
             mountPath: /tv
@@ -3321,6 +3471,14 @@ spec:
               namespace: envoy-gateway-system
               sectionName: https
         TZ: "America/New_York"
+        bunGlibcImage:
+          pullPolicy: IfNotPresent
+          repository: oven/bun
+          tag: 1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
+        ffmpegImage:
+          pullPolicy: IfNotPresent
+          repository: linuxserver/ffmpeg
+          tag: 9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702
         securityContext:
           container:
             runAsGroup: 100
