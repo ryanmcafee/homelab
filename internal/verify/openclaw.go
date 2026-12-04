@@ -57,6 +57,9 @@ func OpenClawCheck(ctx context.Context, runner Runner, env string, rendered map[
 	if err = validateOpenClawMetricsAuth(values, rendered, src.Namespace); err != nil {
 		return fail(err)
 	}
+	if err = validateOpenClawMetricsIngress(rendered, instance); err != nil {
+		return fail(err)
+	}
 	if upstream {
 		kubeVersion := ""
 		if len(kubeVersions) > 0 {
@@ -246,7 +249,54 @@ func validateOpenClawIntent(values map[string]any, operator, instance string) er
 const (
 	openClawMetricsAuthRole        = "openclaw-operator-metrics-auth"
 	openClawOperatorServiceAccount = "openclaw-operator"
+	// Fallback when the render carries no kube-prometheus-stack Application.
+	openClawPrometheusNamespace = "monitoring"
 )
+
+// The operator's generated NetworkPolicy denies by default, and when
+// spec.networking.metricsIngress is unset its metrics rule defaults to
+// SameNamespace: only pods in the instance namespace may reach the metrics
+// port. Prometheus runs in the kube-prometheus-stack namespace, so a scraped
+// instance behind that policy is TargetDown. When the NetworkPolicy, metrics and
+// the ServiceMonitor are all enabled, metricsIngress must be AllowedPeers and
+// name the Prometheus namespace.
+func validateOpenClawMetricsIngress(rendered map[string][]Doc, instanceNamespace string) error {
+	prometheusNamespace := openClawPrometheusNamespace
+	var instances []Doc
+	for _, chart := range sortedKeys(rendered) {
+		for _, d := range rendered[chart] {
+			switch {
+			case d.Kind() == "Application" && d.Name() == "kube-prometheus-stack":
+				if ns := d.GetString("spec", "destination", "namespace"); ns != "" {
+					prometheusNamespace = ns
+				}
+			case d.Group() == "openclaw.rocks" && d.Kind() == "OpenClawInstance" && d.Namespace() == instanceNamespace:
+				instances = append(instances, d)
+			}
+		}
+	}
+	for _, d := range instances {
+		enabled := func(path ...string) bool {
+			v, _ := d.Get(append([]string{"spec"}, path...)...)
+			return v == true
+		}
+		if !enabled("security", "networkPolicy", "enabled") || !enabled("observability", "metrics", "enabled") || !enabled("observability", "metrics", "serviceMonitor", "enabled") {
+			continue
+		}
+		from := d.GetString("spec", "networking", "metricsIngress", "from")
+		allowed := false
+		for _, ns := range d.GetStringSlice("spec", "networking", "metricsIngress", "allowedNamespaces") {
+			allowed = allowed || ns == prometheusNamespace
+		}
+		if from != "AllowedPeers" || !allowed {
+			if from == "" {
+				from = "unset (SameNamespace)"
+			}
+			return fmt.Errorf("OpenClawInstance %s/%s enables the operator NetworkPolicy and a ServiceMonitor but spec.networking.metricsIngress.from is %s without namespace %q; Prometheus could not reach the metrics port and every scrape would time out (TargetDown). Set metricsIngress.from: AllowedPeers with allowedNamespaces [%s] (charts/openclaw observability.metrics.ingress)", d.Namespace(), d.Name(), from, prometheusNamespace, prometheusNamespace)
+		}
+	}
+	return nil
+}
 
 // The pinned chart starts the manager with --metrics-secure=true, so
 // controller-runtime authenticates and authorizes every /metrics request with a

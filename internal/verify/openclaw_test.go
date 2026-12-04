@@ -389,3 +389,87 @@ func TestOpenClawMetricsAuth(t *testing.T) {
 		})
 	}
 }
+
+const openClawInstanceScraped = `apiVersion: openclaw.rocks/v1alpha1
+kind: OpenClawInstance
+metadata:
+  name: openclaw
+  namespace: agents
+spec:
+  networking:
+    service:
+      type: ClusterIP
+  security:
+    networkPolicy:
+      enabled: true
+  observability:
+    metrics:
+      enabled: true
+      serviceMonitor:
+        enabled: true
+`
+
+const openClawMetricsIngressPeers = `    metricsIngress:
+      from: AllowedPeers
+      allowedNamespaces:
+        - observability
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
+`
+
+const openClawPrometheusApp = `apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+spec:
+  destination:
+    namespace: observability
+`
+
+func TestOpenClawMetricsIngress(t *testing.T) {
+	withIngress := func(block string) string {
+		return strings.Replace(openClawInstanceScraped, "  security:\n", block+"  security:\n", 1)
+	}
+	for _, tc := range []struct {
+		name, instance string
+		noPrometheus   bool
+		bad            bool
+	}{
+		// Today's render: the operator's default SameNamespace rule drops every scrape.
+		{name: "network policy and service monitor without metricsIngress", instance: openClawInstanceScraped, bad: true},
+		{name: "allowed peers in prometheus namespace", instance: withIngress(openClawMetricsIngressPeers)},
+		{name: "explicit same namespace", instance: withIngress("    metricsIngress:\n      from: SameNamespace\n"), bad: true},
+		{name: "none", instance: withIngress("    metricsIngress:\n      from: None\n"), bad: true},
+		{name: "allowed peers in another namespace", instance: withIngress(strings.Replace(openClawMetricsIngressPeers, "- observability", "- default", 1)), bad: true},
+		{name: "allowed peers without namespaces", instance: withIngress("    metricsIngress:\n      from: AllowedPeers\n"), bad: true},
+		{name: "prometheus application absent falls back to monitoring", instance: withIngress(strings.Replace(openClawMetricsIngressPeers, "- observability", "- monitoring", 1)), noPrometheus: true},
+		{name: "service monitor off", instance: strings.Replace(openClawInstanceScraped, "      serviceMonitor:\n        enabled: true", "      serviceMonitor:\n        enabled: false", 1)},
+		{name: "metrics off", instance: strings.Replace(openClawInstanceScraped, "    metrics:\n      enabled: true", "    metrics:\n      enabled: false", 1)},
+		{name: "network policy off", instance: strings.Replace(openClawInstanceScraped, "    networkPolicy:\n      enabled: true", "    networkPolicy:\n      enabled: false", 1)},
+		{name: "instance in another namespace is ignored", instance: strings.Replace(openClawInstanceScraped, "namespace: agents", "namespace: other", 1)},
+		{name: "no instance rendered"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered := map[string][]Doc{}
+			if !tc.noPrometheus {
+				docs, err := ParseMultiDoc("addons", "homelab", []byte(openClawPrometheusApp))
+				if err != nil {
+					t.Fatal(err)
+				}
+				rendered["addons"] = docs
+			}
+			if tc.instance != "" {
+				docs, err := ParseMultiDoc("openclaw", "homelab", []byte(tc.instance))
+				if err != nil {
+					t.Fatal(err)
+				}
+				rendered["openclaw"] = docs
+			}
+			err := validateOpenClawMetricsIngress(rendered, "agents")
+			if (err != nil) != tc.bad {
+				t.Fatalf("err=%v want bad=%v", err, tc.bad)
+			}
+		})
+	}
+}
