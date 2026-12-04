@@ -5471,7 +5471,17 @@ data:
         for (;;) {
           const next = await iterator.next();
           if (next.done) return;
-          results.push(await work(next.value));
+          const path = next.value;
+          results.push(
+            await work(path).catch(
+              (error): FileResult => ({
+                path,
+                status: "failed",
+                sidecars: [],
+                reason: errorMessage(error),
+              }),
+            ),
+          );
         }
       };
       await Promise.all(Array.from({ length: concurrency }, worker));
@@ -10228,7 +10238,7 @@ spec:
             app.kubernetes.io/part-of: radarr
             app.kubernetes.io/component: media-normalize
           annotations:
-            checksum/script: 828b6ddc2afa0387835bfbb172708027b976585a00d1a130ec826707a4065669
+            checksum/script: bc31e5a7de3eb02e2d6091311e738d940af49b5d4d32c6c1a66600ddc98c927a
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false

@@ -41,6 +41,7 @@ import {
   planSubtitles,
   type Probe,
   processFile,
+  runPool,
   type RunContext,
   readRunConfig,
   type Stream,
@@ -1373,6 +1374,10 @@ const hasAc3Encoder = (() => {
   return result.success && result.stdout.toString().includes(" ac3 ");
 })();
 
+test("CI has an ffmpeg with the ac3 encoder, so the real-file tests run", () => {
+  if (process.env.CI === "true") assert(hasAc3Encoder, "install ffmpeg");
+});
+
 const makeClip = (path: string, container: string) => {
   const srt = `${path}.src.srt`;
   writeFileSync(
@@ -1478,3 +1483,59 @@ for (const [container, extension] of [
     },
   );
 }
+
+test.skipIf(!hasAc3Encoder)(
+  "real ffmpeg: corrupt and truncated files fail without touching the original",
+  async () => {
+    const dir = scratch();
+    const good = join(dir, "Good.mkv");
+    makeClip(good, "matroska");
+    const bytes = readFileSync(good);
+    const zeroed = join(dir, "Zeroed.mkv");
+    writeFileSync(
+      zeroed,
+      Buffer.concat([Buffer.alloc(64), bytes.subarray(64)]),
+    );
+    const truncated = join(dir, "Truncated.mkv");
+    writeFileSync(truncated, bytes.subarray(0, Math.floor(bytes.length / 2)));
+    const originals = new Map(
+      [zeroed, truncated].map((path) => [path, readFileSync(path)]),
+    );
+    const ctx = context(systemTools("ffmpeg", "ffprobe"));
+    async function* paths() {
+      yield* [zeroed, truncated, good];
+    }
+    const results = await runPool(paths(), 2, (path) => processFile(path, ctx));
+    const status = new Map(results.map((r) => [r.path, r]));
+    assertEquals(status.get(zeroed)?.status, "failed");
+    assert(status.get(zeroed)?.reason?.includes("ffprobe"), "zeroed reason");
+    assertEquals(status.get(truncated)?.status, "failed");
+    assertEquals(status.get(good)?.status, "remuxed", status.get(good)?.reason);
+    for (const [path, content] of originals) {
+      assert(readFileSync(path).equals(content), `${path} changed`);
+    }
+    assert(
+      readdirSync(dir).every((name) => !name.startsWith(".")),
+      readdirSync(dir).join(", "),
+    );
+  },
+);
+
+test("runPool records a file whose work throws as failed and keeps going", async () => {
+  async function* paths() {
+    yield* ["/a.mkv", "/b.mkv"];
+  }
+  const results = await runPool(paths(), 1, async (path) => {
+    if (path === "/a.mkv") throw new Error("plex unreachable");
+    return { path, status: "unchanged", sidecars: [] };
+  });
+  assertEquals(results, [
+    {
+      path: "/a.mkv",
+      status: "failed",
+      sidecars: [],
+      reason: "plex unreachable",
+    },
+    { path: "/b.mkv", status: "unchanged", sidecars: [] },
+  ]);
+});

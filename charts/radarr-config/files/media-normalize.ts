@@ -1788,7 +1788,17 @@ export async function runPool(
     for (;;) {
       const next = await iterator.next();
       if (next.done) return;
-      results.push(await work(next.value));
+      const path = next.value;
+      results.push(
+        await work(path).catch(
+          (error): FileResult => ({
+            path,
+            status: "failed",
+            sidecars: [],
+            reason: errorMessage(error),
+          }),
+        ),
+      );
     }
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
