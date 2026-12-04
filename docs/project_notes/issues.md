@@ -13,6 +13,10 @@ Each entry should include:
 
 ## Recent Work
 
+### 2026-12-04 - Radarr CPU limit 1 -> 2 cores for the in-container media-normalize ffmpeg drain
+- **Status**: PR pending (branch `triage/cputhrottlinghigh-31562fa4`); after merge confirm the alert resolves and radarr's memory stays clear of 960Mi during encodes. Follow-up: Sonarr has the same hook and the same 1000m limit
+- **Description**: `CPUThrottlingHigh` on radarr (~72%) because media-normalize (#873) runs ffmpeg inside the radarr container; limit raised to 2000m, request stays 75m. Details in `bugs.md` (2026-12-04)
+
 ### 2026-09-28 - Paperclip CPU limit 2 -> 4 cores for concurrent agent runs
 - **Status**: PR open from branch `triage/cputhrottlinghigh-dd84a884` (alert triage); paperclip-0 restarts once on sync, so merge when no agent runs are active
 - **Description**: `CPUThrottlingHigh` on paperclip-0 (74.55% throttled at ~1.94/2 cores) because agent CLIs run as child processes and CPU tracks runs in flight; homelab limit raised to 4, request stays 500m. Details in `bugs.md` (2026-09-28)
