@@ -2009,10 +2009,44 @@ data:
       id: number;
     }
     
+    type Env = Record<string, string | undefined>;
+    
+    const HOOK_VARIABLE = /^(radarr_|sonarr_|NZBPP_|NZBOP_|NZBNA_|NZBPR_)/i;
+    
+    /**
+     * The environment of the detached --drain child: everything but the
+     * Sonarr/Radarr/NZBGet hook variables, so the child can never look like a
+     * hook call again (and re-enqueue, spawning another child forever).
+     */
+    export function drainEnv(env: Env): Env {
+      return Object.fromEntries(
+        Object.entries(env).filter(([key]) => !HOOK_VARIABLE.test(key)),
+      );
+    }
+    
+    /** Starts the detached --drain child that works through the queue. */
+    export type DrainSpawner = (env: Env, logFile: string) => void;
+    
+    const spawnDrain: DrainSpawner = (env, logFile) => {
+      const out = openSync(logFile, "a");
+      try {
+        const child = spawn(process.execPath, [import.meta.path, "--drain"], {
+          detached: true,
+          stdio: ["ignore", out, out],
+          env,
+        });
+        child.unref();
+      } finally {
+        closeSync(out);
+      }
+    };
+    
     async function enqueue(
       entries: QueueEntry[],
       config: RunConfig,
       log: Logger,
+      env: Env,
+      spawnChild: DrainSpawner,
     ): Promise<number> {
       await mkdir(config.queueDir, { recursive: true });
       for (const entry of entries) {
@@ -2022,17 +2056,7 @@ data:
         );
       }
       await mkdir(dirname(config.logFile), { recursive: true });
-      const out = openSync(config.logFile, "a");
-      try {
-        const child = spawn(process.execPath, [import.meta.path, "--drain"], {
-          detached: true,
-          stdio: ["ignore", out, out],
-          env: process.env,
-        });
-        child.unref();
-      } finally {
-        closeSync(out);
-      }
+      spawnChild(drainEnv(env), config.logFile);
       for (const { path, app } of entries) log("info", "queued", { path, app });
       return 0;
     }
@@ -2106,8 +2130,9 @@ data:
     
     export async function main(
       argv: string[],
-      env: Record<string, string | undefined>,
+      env: Env,
       fetcher: typeof fetch = fetch,
+      spawnChild: DrainSpawner = spawnDrain,
     ): Promise<number> {
       const http = new Http(fetcher);
       let config: RunConfig | "help";
@@ -2123,6 +2148,18 @@ data:
       }
       const log = makeLogger(config.logFormat);
       try {
+        // Explicit modes win over hook variables: the --drain child must never be
+        // taken for a hook call, or it re-enqueues and spawns another child.
+        if (config.drain) return await drain(config, log, http);
+        if (config.queue) {
+          if (config.paths.length === 0) throw new Error("--queue needs a PATH");
+          const entries = config.paths.map((path) => ({
+            path,
+            app: config.arrApp,
+            id: 0,
+          }));
+          return await enqueue(entries, config, log, env, spawnChild);
+        }
         const target = hookTarget(env);
         if (target?.kind === "test") return 0;
         if (target?.kind === "ignored") {
@@ -2132,19 +2169,9 @@ data:
           return await nzbget(target.directory, config, http);
         if (target?.kind === "arr") {
           const { path, app, id } = target;
-          return await enqueue([{ path, app, id }], config, log);
-        }
-        if (config.queue) {
-          if (config.paths.length === 0) throw new Error("--queue needs a PATH");
-          const entries = config.paths.map((path) => ({
-            path,
-            app: config.arrApp,
-            id: 0,
-          }));
-          return await enqueue(entries, config, log);
+          return await enqueue([{ path, app, id }], config, log, env, spawnChild);
         }
         if (config.bundleDir) return await bundleFfmpeg(config.bundleDir, log);
-        if (config.drain) return await drain(config, log, http);
         if (config.paths.length === 0)
           throw new Error("no PATH given (see --help)");
         return await backfill(config, log, http);

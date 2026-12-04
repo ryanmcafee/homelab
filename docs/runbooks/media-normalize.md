@@ -115,6 +115,7 @@ These need a new download; the script leaves them untouched and counts them as f
 | `closed caption extraction failed` | Captions are skipped for that file; audio and text subtitles still run |
 | `no free sidecar name` | 20 different sidecars already exist for one language |
 | Pod `OOMKilled` | A `processing` line with no result names the file; its temp file skips it until `LOCK_STALE_MINUTES` |
+| `queued` for the same file every ~100 ms, no result lines | A self-respawning `--drain` child (scripts from #870 until this fix): each child inherited `radarr_*`/`sonarr_*`, was taken for a hook call and re-queued instead of draining. Symptoms: the pod's PID counter climbs by ~100/s, `NodeSystemSaturation` on its node, Radarr `database is locked`. Fixed: `--drain`/`--queue` run before hook detection and the child gets no hook variables. On an older script a human restarts the radarr/sonarr pod or disables the `Media Normalize` Custom Script connection; a ConfigMap sync also breaks the chain (`Module not found`) |
 
 ## Backfill
 
