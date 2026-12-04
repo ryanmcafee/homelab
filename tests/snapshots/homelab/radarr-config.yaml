@@ -4335,7 +4335,7 @@ data:
         args.push(`-disposition:s:${output}`, "-default-forced");
       });
       if (container === "matroska") {
-        args.push("-default_mode", "passthrough", "-max_interleave_delta", "0");
+        args.push("-default_mode", "passthrough");
       }
       args.push("-max_muxing_queue_size", "4096", "-f", container, output);
       return args;
@@ -10227,7 +10227,7 @@ spec:
             app.kubernetes.io/part-of: radarr
             app.kubernetes.io/component: media-normalize
           annotations:
-            checksum/script: d00092b5409bb5d3b4641e5893d4f8a7f501d1193185f549837af998e381653f
+            checksum/script: f2ce8e745a5d0f46e6a7167974c961d4a9abefdd095530fdbc8632a03e90a54a
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false

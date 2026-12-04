@@ -652,7 +652,7 @@ export function buildRemuxArgs(
     args.push(`-disposition:s:${output}`, "-default-forced");
   });
   if (container === "matroska") {
-    args.push("-default_mode", "passthrough", "-max_interleave_delta", "0");
+    args.push("-default_mode", "passthrough");
   }
   args.push("-max_muxing_queue_size", "4096", "-f", container, output);
   return args;

@@ -432,6 +432,7 @@ test("buildRemuxArgs puts the new ac3 first and keeps every original track", () 
   assert(joined.includes("-metadata:s:a:0 language=eng"), joined);
   assert(joined.includes("-metadata:s:a:0 title=Dolby Digital 5.1"), joined);
   assert(joined.includes("-default_mode passthrough"), joined);
+  assert(!joined.includes("max_interleave_delta"), joined);
   assertEquals(args.slice(-3), ["-f", "matroska", "/out.mkv"]);
 });
 
