@@ -8365,7 +8365,7 @@ spec:
                 - name: DRY_RUN
                   value: "false"
                 - name: CONCURRENCY
-                  value: "2"
+                  value: "1"
                 - name: MIN_AGE_MINUTES
                   value: "60"
                 - name: EXCLUDE
@@ -8407,10 +8407,10 @@ spec:
               resources:
                 limits:
                   cpu: 4000m
-                  memory: 2Gi
+                  memory: 4Gi
                 requests:
                   cpu: 500m
-                  memory: 512Mi
+                  memory: 1Gi
           volumes:
             - name: bun
               emptyDir:
