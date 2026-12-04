@@ -1,0 +1,48 @@
+namespace: media
+
+# opensubtitles.com account (fields username and password) as the Secret
+# opensubtitles. The parent Application passes OPENSUBTITLES_1P_PATH; empty
+# renders no item and the settings job skips the provider.
+opensubtitles:
+  secretName: opensubtitles
+  onePasswordItemPath: ""
+
+# Hourly at minute 37, keeps Bazarr wired (files/bazarr-settings.ts,
+# docs/apps/bazarr.md): Sonarr/Radarr connections, the opensubtitles.com
+# provider, an English profile on every series and movie and the
+# media-normalize post-processing hook. A compliant Bazarr gets no write.
+settings:
+  enabled: true
+  schedule: "37 * * * *"
+  timeZone: ""
+  # Report the changes and write nothing.
+  dryRun: false
+  language: en
+  profileName: English
+  url: http://bazarr.media.svc.cluster.local:6767
+  # Bazarr's ReadWriteOnce config claim, read for auth.apikey on Bazarr's node.
+  configClaim: bazarr-config
+  appPodLabels:
+    app.kubernetes.io/name: bazarr
+    app.kubernetes.io/instance: bazarr
+  # The arr API key Secrets the sonarr-config and radarr-config charts render;
+  # the parent passes them where 1Password provides them, else the app is skipped.
+  sonarrApiKeySecret: ""
+  radarrApiKeySecret: ""
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 3600
+  securityContext:
+    runAsUser: 568
+    runAsGroup: 100
+  image:
+    repository: oven/bun
+    # Overridden by the parent Application from configuration/versions.yaml images.bun.
+    tag: "1.4.5-alpine"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi

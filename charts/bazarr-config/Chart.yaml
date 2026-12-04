@@ -1,0 +1,6 @@
+apiVersion: v2
+name: bazarr-config
+description: Bazarr's opensubtitles.com account and the CronJob that keeps its settings
+type: application
+version: 1.0.0
+appVersion: "1.0"
