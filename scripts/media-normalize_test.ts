@@ -30,6 +30,7 @@ import {
   subtitleLanguages,
   buildRemuxArgs,
   containerFor,
+  drainEnv,
   type FileResult,
   hookTarget,
   loaderIn,
@@ -1353,6 +1354,116 @@ test("walkMedia lists video files and skips hidden entries", async () => {
 
 test("main --help prints usage", async () => {
   assertEquals(await main(["--help"], {}), 0);
+});
+
+// Radarr runs the hook with radarr_eventtype/radarr_moviefile_path set. The
+// detached --drain child must not see those again and re-enqueue the file,
+// which started a new child forever and never drained the queue.
+const radarrHook = (dir: string) => ({
+  PATH: "/usr/bin",
+  HOME: dir,
+  radarr_eventtype: "Download",
+  radarr_moviefile_path: join(dir, "m.mkv"),
+  radarr_movie_id: "7",
+  sonarr_eventtype: "Download",
+  sonarr_episodefile_path: join(dir, "e.mkv"),
+  NZBPP_DIRECTORY: join(dir, "nzb"),
+  NZBPP_TOTALSTATUS: "SUCCESS",
+  NZBOP_TEMPDIR: join(dir, "tmp"),
+  NZBNA_EVENT: "FILE_DOWNLOADED",
+  NZBPR_x: "1",
+  QUEUE_DIR: join(dir, "queue"),
+  LOG_FILE: join(dir, "media-normalize.log"),
+  ARR_APP: "radarr",
+  ARR_URL: "http://radarr:7878",
+  ARR_API_KEY: "key",
+  CONFIG_XML: join(dir, "config.xml"),
+});
+
+const noFetch = (async () => {
+  throw new Error("no network in this test");
+}) as unknown as typeof fetch;
+
+test("main --drain drains even when Arr hook variables are set", async () => {
+  const dir = scratch();
+  const env = radarrHook(dir);
+  mkdirSync(env.QUEUE_DIR, { recursive: true });
+  // A bad entry fails without ffprobe; it is removed only if drain() ran.
+  writeFileSync(join(env.QUEUE_DIR, "bad.json"), JSON.stringify({ app: "" }));
+  const spawned: unknown[] = [];
+  const code = await main(["--drain"], env, noFetch, (childEnv) =>
+    spawned.push(childEnv),
+  );
+  assertEquals(code, 1);
+  assertEquals(spawned, []);
+  assertEquals(readdirSync(env.QUEUE_DIR), []);
+  assertEquals(readdirSync(dir).includes("queue.lock"), false);
+});
+
+test("main --queue queues the given PATH, not the hook's file", async () => {
+  const dir = scratch();
+  const env = radarrHook(dir);
+  const path = join(dir, "other.mkv");
+  const spawned: Record<string, string | undefined>[] = [];
+  const code = await main(["--queue", path], env, noFetch, (childEnv) =>
+    spawned.push(childEnv),
+  );
+  assertEquals(code, 0);
+  const entries = readdirSync(env.QUEUE_DIR);
+  assertEquals(entries.length, 1);
+  assertEquals(
+    JSON.parse(readFileSync(join(env.QUEUE_DIR, entries[0]), "utf8")),
+    { path, app: "radarr", id: 0 },
+  );
+  assertEquals(spawned.length, 1);
+  assertEquals(hookTarget(spawned[0]), null);
+});
+
+test("a Radarr hook queues its file and starts a drain child without hook variables", async () => {
+  const dir = scratch();
+  const rest = radarrHook(dir);
+  const env = Object.fromEntries(
+    Object.entries(rest).filter(([k]) => !/^(sonarr_|NZB)/.test(k)),
+  );
+  const spawned: Record<string, string | undefined>[] = [];
+  const code = await main([], env, noFetch, (childEnv) =>
+    spawned.push(childEnv),
+  );
+  assertEquals(code, 0);
+  const entries = readdirSync(rest.QUEUE_DIR);
+  assertEquals(entries.length, 1);
+  assertEquals(
+    JSON.parse(readFileSync(join(rest.QUEUE_DIR, entries[0]), "utf8")),
+    { path: rest.radarr_moviefile_path, app: "radarr", id: 7 },
+  );
+  assertEquals(spawned.length, 1);
+  assertEquals(hookTarget(spawned[0]), null);
+  assertEquals(spawned[0].QUEUE_DIR, rest.QUEUE_DIR);
+});
+
+test("drainEnv drops hook variables and keeps the drain's configuration", () => {
+  const dir = scratch();
+  const env = radarrHook(dir);
+  const child = drainEnv(env);
+  assertEquals(hookTarget(child), null);
+  assertEquals(
+    Object.keys(child).filter((k) =>
+      /^(radarr_|sonarr_|NZBPP_|NZBOP_|NZBNA_|NZBPR_)/i.test(k),
+    ),
+    [],
+  );
+  for (const key of [
+    "PATH",
+    "HOME",
+    "QUEUE_DIR",
+    "LOG_FILE",
+    "ARR_APP",
+    "ARR_URL",
+    "ARR_API_KEY",
+    "CONFIG_XML",
+  ] as const) {
+    assertEquals(child[key], env[key]);
+  }
 });
 
 test("the Sonarr, Radarr and NZBGet chart copies are identical", () => {
