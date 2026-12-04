@@ -135,3 +135,25 @@ kubectl -n media delete job radarr-media-normalize-backfill   # stop; the next J
 For a dry run, set `mediaNormalize.dryRun: true` in git first (or run the script with `--dry-run`
 in a one-off pod). `concurrency` (2) bounds parallel files; each remux reads and writes the whole
 file over NFS.
+
+## NZBGet extension
+
+`MediaNormalize` runs in NZBGet's post-processing, so Sonarr and Radarr import the normalized file
+and its sidecars. The extension (`manifest.json` + the script) is the ConfigMap
+`nzbget-media-normalize` from `charts/nzbget-config`, mounted at `ScriptDir/MediaNormalize`. NZBGet's
+container runs Ubuntu 24.04 and the ffmpeg image Ubuntu 26.04, so two init containers fill the
+`/opt/media-tools` emptyDir: `install-bun` copies the glibc Bun, and `install-ffmpeg` runs
+`media-normalize.ts --bundle-ffmpeg`, which copies ffmpeg, ffprobe, every library `ldd` lists and
+the image's own loader, then checks that the bundled ffmpeg has the ac3 encoder. A failed bundle
+logs an error and never blocks NZBGet's start. The release (`configuration/templates/helm-apps.tmpl`)
+passes `-o Extensions=MediaNormalize -o ShellOverride=.ts=/opt/media-tools/bun`, so `nzbget.conf` on
+the PVC is not edited; setting other extensions in the UI is overridden on restart. Only categories
+in `MEDIA_NORMALIZE_CATEGORIES` (`movies,tv`) are processed, and the extension always reports
+success, so a file it cannot normalize is imported as downloaded and picked up by the Sonarr/Radarr
+hook or the backfill. Previews do not deploy `nzbget-config`: the mount is optional and
+`install-ffmpeg` is dropped there.
+
+```bash
+kubectl -n media logs deploy/nzbget -c nzbget-init-install-ffmpeg     # "bundled ffmpeg and ffprobe"
+kubectl -n media logs deploy/nzbget | rg 'Media Normalize'            # per-download results
+```

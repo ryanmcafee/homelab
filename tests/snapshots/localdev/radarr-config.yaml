@@ -308,6 +308,8 @@ data:
      *                                               start a detached --drain
      *   bun media-normalize.ts --drain               process QUEUE_DIR serially
      *   bun media-normalize.ts --queue PATH...       queue files and start --drain (Bazarr post-processing)
+     *   bun media-normalize.ts --bundle-ffmpeg DIR   copy ffmpeg, ffprobe, their libraries and
+     *                                               loader into DIR/bin and DIR/lib (init container)
      *
      * Environment (flags override):
      *   DRY_RUN                 true: plan and report only (--dry-run)
@@ -318,7 +320,8 @@ data:
      *   SUBTITLE_LANGUAGES      sidecar languages (ISO 639-1 or -2); default eng,und; all for every language
      *   STATE_FILE              JSONL of processed files (path, size, mtime); resumes a walk
      *   FFMPEG, FFPROBE         binaries (default ffmpeg, ffprobe on PATH)
-     *   FFMPEG_LIBRARY_PATH     run both through <dir>/ld-linux-x86-64.so.2 with this library path
+     *   FFMPEG_LIBRARY_PATH     run both through the ld-linux loader in this directory (a bundle's lib)
+     *   MEDIA_NORMALIZE_CATEGORIES  NZBGet categories to normalize (NZBPO_CATEGORIES wins); default all
      *   FFMPEG_TIMEOUT_MINUTES  per ffmpeg run (default 240)
      *   PLEX_URL, PLEX_TOKEN    Plex sessions and folder refresh (optional)
      *   ARR_APP, ARR_URL        sonarr | radarr and its URL (optional; hooks default to localhost)
@@ -330,11 +333,12 @@ data:
     
     import { spawn } from "node:child_process";
     import { createHash } from "node:crypto";
-    import { closeSync, openSync, readFileSync } from "node:fs";
+    import { closeSync, openSync, readdirSync, readFileSync } from "node:fs";
     import {
       appendFile,
       chmod,
       chown,
+      copyFile,
       mkdir,
       mkdtemp,
       open,
@@ -560,6 +564,7 @@ data:
       paths: string[];
       drain: boolean;
       queue: boolean;
+      bundleDir: string;
       stateFile: string;
       ffmpeg: string;
       ffprobe: string;
@@ -1062,6 +1067,18 @@ data:
     ): HookTarget | null {
       if (env.NZBPP_DIRECTORY) {
         const status = env.NZBPP_TOTALSTATUS ?? "";
+        const category = env.NZBPP_CATEGORY ?? "";
+        const categories = (
+          env.NZBPO_CATEGORIES ??
+          env.MEDIA_NORMALIZE_CATEGORIES ??
+          ""
+        )
+          .split(/[,;]/)
+          .map((c) => c.trim())
+          .filter(Boolean);
+        if (categories.length > 0 && !categories.includes(category)) {
+          return { kind: "ignored", event: `nzbget category ${category}` };
+        }
         return status === "SUCCESS"
           ? { kind: "nzbget", directory: env.NZBPP_DIRECTORY }
           : { kind: "ignored", event: `nzbget ${status}` };
@@ -1087,6 +1104,7 @@ data:
     const HELP = `Usage: bun media-normalize.ts [--dry-run] [--concurrency N] [--min-age-minutes N] PATH...
            bun media-normalize.ts --drain
            bun media-normalize.ts --queue PATH...
+           bun media-normalize.ts --bundle-ffmpeg DIR
     
     Adds a default AC3 track in front of non-AC3 default audio (originals kept)
     and extracts text subtitles and closed captions to Plex-named .srt sidecars.
@@ -1147,6 +1165,7 @@ data:
         dryRun,
         drain,
         queue,
+        bundleDir: flags.get("bundle-ffmpeg") ?? "",
         paths,
         concurrency: Math.max(1, concurrency),
         minAgeMinutes: positive(
@@ -1185,15 +1204,74 @@ data:
       };
     }
     
+    export const loaderIn = (files: string[]): string | null =>
+      files.find((name) => /^ld-linux.*\.so(\.\d+)*$/.test(name)) ?? null;
+    
     function toolCommand(binary: string, libraryPath: string): string[] {
-      return libraryPath
-        ? [
-            join(libraryPath, "ld-linux-x86-64.so.2"),
-            "--library-path",
-            libraryPath,
-            binary,
-          ]
-        : [binary];
+      if (!libraryPath) return [binary];
+      const loader = loaderIn(readdirSync(libraryPath));
+      if (!loader) throw new Error(`no ld-linux loader in ${libraryPath}`);
+      return [join(libraryPath, loader), "--library-path", libraryPath, binary];
+    }
+    
+    export interface LddResult {
+      libraries: { name: string; path: string }[];
+      loader: string | null;
+    }
+    
+    export function parseLdd(output: string): LddResult {
+      const libraries: LddResult["libraries"] = [];
+      let loader: string | null = null;
+      for (const line of output.split("\n")) {
+        const linked = line.match(/^\s*(\S+)\s+=>\s+(\/\S+)\s+\(/);
+        if (linked) {
+          libraries.push({ name: linked[1], path: linked[2] });
+          continue;
+        }
+        const direct = line.match(/^\s*(\/\S*ld-linux\S*)\s+\(/);
+        if (direct) loader = direct[1];
+      }
+      return { libraries, loader };
+    }
+    
+    async function bundleFfmpeg(dir: string, log: Logger): Promise<number> {
+      try {
+        const bin = join(dir, "bin");
+        const lib = join(dir, "lib");
+        await mkdir(bin, { recursive: true });
+        await mkdir(lib, { recursive: true });
+        for (const tool of ["ffmpeg", "ffprobe"]) {
+          const path = Bun.which(tool);
+          if (!path) throw new Error(`${tool} is not on PATH`);
+          const ldd = await run(["ldd", path], 60_000);
+          if (ldd.code !== 0) throw new Error(`ldd ${path}: ${tail(ldd.stderr)}`);
+          const { libraries, loader } = parseLdd(ldd.stdout);
+          if (!loader) throw new Error(`ldd ${path} named no loader`);
+          for (const library of libraries) {
+            await copyFile(library.path, join(lib, library.name));
+          }
+          await copyFile(loader, join(lib, basename(loader)));
+          await copyFile(path, join(bin, tool));
+          await chmod(join(bin, tool), 0o755);
+        }
+        await chmod(join(lib, loaderIn(readdirSync(lib)) ?? ""), 0o755);
+        const check = await run(
+          [...toolCommand(join(bin, "ffmpeg"), lib), "-hide_banner", "-encoders"],
+          60_000,
+        );
+        if (check.code !== 0 || !check.stdout.includes(" ac3 ")) {
+          throw new Error(
+            `bundled ffmpeg has no ac3 encoder: ${tail(check.stderr)}`,
+          );
+        }
+        log("info", "bundled ffmpeg and ffprobe", { dir });
+      } catch (error) {
+        log("error", "ffmpeg bundle failed; normalizing is disabled in this pod", {
+          dir,
+          error: errorMessage(error),
+        });
+      }
+      return 0;
     }
     
     async function run(
@@ -2263,6 +2341,7 @@ data:
           }));
           return await enqueue(entries, config, log);
         }
+        if (config.bundleDir) return await bundleFfmpeg(config.bundleDir, log);
         if (config.drain) return await drain(config, log, http);
         if (config.paths.length === 0)
           throw new Error("no PATH given (see --help)");
@@ -6478,7 +6557,7 @@ spec:
             app.kubernetes.io/part-of: radarr
             app.kubernetes.io/component: media-normalize
           annotations:
-            checksum/script: 89d60e296d23e32aa7ad22aaa4649703d204622c98da1158deb7601d49abfbee
+            checksum/script: eab53f6d07d5547119372501af3a020f2db1b27bc98a078b0b17a8e7fc4ce51b
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false

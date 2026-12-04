@@ -66,6 +66,14 @@ spec:
         {{- if and (include "homelab.preview.enabled" .) $container.resources .Values.nzbget.previewResources }}
         {{- $_ := mergeOverwrite $container.resources (deepCopy .Values.nzbget.previewResources) }}
         {{- end }}
+        {{- if include "homelab.preview.enabled" . }}
+        {{- $inits := dig "main" "podSpec" "initContainers" dict $workload }}
+        {{- range .Values.nzbget.previewDisabledInitContainers }}
+        {{- with get $inits . }}
+        {{- $_ := set . "enabled" false }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
         workload:
           {{- toYaml $workload | nindent 10 }}
         {{- end }}
@@ -84,9 +92,11 @@ spec:
         TZ: {{ .Values.nzbget.TZ | quote }}
         {{- end }}
 
-        {{- if .Values.nzbget.sevenZipImage }}
-        sevenZipImage:
-          {{- toYaml .Values.nzbget.sevenZipImage | nindent 10 }}
+        {{- range $key := list "sevenZipImage" "bunGlibcImage" "ffmpegImage" }}
+        {{- with get $.Values.nzbget $key }}
+        {{ $key }}:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         {{- end }}
 
         {{- if .Values.nzbget.securityContext }}

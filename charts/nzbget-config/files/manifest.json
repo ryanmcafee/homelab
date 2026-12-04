@@ -1,0 +1,24 @@
+{
+  "main": "media-normalize.ts",
+  "name": "MediaNormalize",
+  "homepage": "https://github.com/ryanmcafee/homelab/blob/main/docs/runbooks/media-normalize.md",
+  "kind": "POST-PROCESSING",
+  "displayName": "Media Normalize",
+  "version": "1.0.0",
+  "nzbgetMinVersion": "23.0",
+  "author": "homelab",
+  "license": "MIT",
+  "about": "Adds a default AC3 track and extracts text subtitles to .srt sidecars before Sonarr/Radarr import.",
+  "queueEvents": "",
+  "requirements": [
+    "Bun and an ffmpeg bundle in /opt/media-tools (init containers)."
+  ],
+  "description": [
+    "Normalizes completed downloads in the categories of MEDIA_NORMALIZE_CATEGORIES (movies, tv).",
+    "Never fails a download: a file it cannot normalize is logged and left as downloaded."
+  ],
+  "options": [],
+  "commands": [],
+  "taskTime": "",
+  "sections": []
+}

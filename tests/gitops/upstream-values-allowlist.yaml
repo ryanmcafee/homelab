@@ -161,6 +161,16 @@ allow:
       The TrueCharts common library looks up a container's imageSelector as a
       root values key (lib/container/_imageSelector.tpl), so the install-7zip
       init container's image key is named here and upstream cannot declare it.
+  - chart: nzbget
+    path: bunGlibcImage
+    reason: >-
+      imageSelector root key of the install-bun init container (media-normalize);
+      see the sevenZipImage entry.
+  - chart: nzbget
+    path: ffmpegImage
+    reason: >-
+      imageSelector root key of the install-ffmpeg init container
+      (media-normalize); see the sevenZipImage entry.
   - chart: mosquitto
     path: service.main
     reason: >-

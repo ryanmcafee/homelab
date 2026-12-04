@@ -615,6 +615,26 @@ nzbget:
               - cp
               - /usr/local/bin/7za
               - /opt/7zip/7za
+          # MediaNormalize extension: glibc Bun, then ffmpeg with its libraries and loader (docs/runbooks/media-normalize.md).
+          install-bun:
+            enabled: true
+            type: init
+            imageSelector: bunGlibcImage
+            command:
+              - cp
+              - /usr/local/bin/bun
+              - /opt/media-tools/bun
+          install-ffmpeg:
+            enabled: true
+            type: init
+            imageSelector: ffmpegImage
+            command:
+              - /opt/media-tools/bun
+              - /scripts/media-normalize.ts
+              - --bundle-ffmpeg
+              - /opt/media-tools
+            env:
+              BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
         containers:
           main:
             # NOTE: nzbget v26 made `MainDir` and `ScriptDir` REQUIRED.
@@ -627,6 +647,16 @@ nzbget:
               - WriteLog=rotate
               - -o
               - SevenZipCmd=/opt/7zip/7za
+              - -o
+              - Extensions=MediaNormalize
+              - -o
+              - ShellOverride=.ts=/opt/media-tools/bun
+            env:
+              FFMPEG: /opt/media-tools/bin/ffmpeg
+              FFPROBE: /opt/media-tools/bin/ffprobe
+              FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
+              MEDIA_NORMALIZE_CATEGORIES: movies,tv
+              BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
             resources:
               # Bumped from 256Mi/1Gi → 512Mi/2Gi → 1Gi/4Gi as nzbget v26 kept
               # OOMing on smaller limits. At 1Gi: dead in 7s during startup.
@@ -674,10 +704,54 @@ nzbget:
           install-7zip:
             mountPath: /opt/7zip
 
+    media-tools:
+      enabled: true
+      type: emptyDir
+      size: 1Gi
+      targetSelector:
+        main:
+          main:
+            mountPath: /opt/media-tools
+            readOnly: true
+          install-bun:
+            mountPath: /opt/media-tools
+          install-ffmpeg:
+            mountPath: /opt/media-tools
+
+    # nzbget-config's ConfigMap; optional because previews do not deploy nzbget-config.
+    media-normalize:
+      enabled: true
+      type: configmap
+      objectName: nzbget-media-normalize
+      expandObjectName: false
+      optional: true
+      targetSelector:
+        main:
+          main:
+            mountPath: /config/scripts/MediaNormalize
+            readOnly: true
+          install-ffmpeg:
+            mountPath: /scripts
+            readOnly: true
+
   sevenZipImage:
     repository: crazymax/7zip
     tag: "{{ index .Versions.Images "sevenzip" }}"
     pullPolicy: IfNotPresent
+
+  bunGlibcImage:
+    repository: oven/bun
+    tag: "{{ index .Versions.Images "bun-glibc" }}"
+    pullPolicy: IfNotPresent
+
+  ffmpegImage:
+    repository: linuxserver/ffmpeg
+    tag: "{{ index .Versions.Images "ffmpeg" }}"
+    pullPolicy: IfNotPresent
+
+  # Init containers a preview drops: they need a child chart's ConfigMap, which previews do not deploy.
+  previewDisabledInitContainers:
+    - install-ffmpeg
 
   # HTTPRoute on the https listener of the internal Gateway (GATEWAY_INTERNAL).
   route:
