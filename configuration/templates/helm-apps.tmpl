@@ -540,7 +540,8 @@ radarr:
                 cpu: 75m
                 memory: {{ if $localdev }}512Mi{{ else }}640Mi{{ end }}
               limits:
-                cpu: 1000m
+                # Headroom for the in-container media-normalize ffmpeg drain (docs/runbooks/media-normalize.md).
+                cpu: 2000m
                 memory: {{ if $localdev }}1Gi{{ else }}960Mi{{ end }}
           exportarr:
             resources:

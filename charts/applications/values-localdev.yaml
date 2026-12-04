@@ -435,7 +435,8 @@ radarr:
                 cpu: 75m
                 memory: 512Mi
               limits:
-                cpu: 1000m
+                # Headroom for the in-container media-normalize ffmpeg drain (docs/runbooks/media-normalize.md).
+                cpu: 2000m
                 memory: 1Gi
           exportarr:
             resources:

@@ -12,6 +12,12 @@ Each entry should include:
 
 ## Entries
 
+### 2026-12-04 - radarr CPUThrottlingHigh (in-container ffmpeg against a 1-core limit)
+- **Issue**: `CPUThrottlingHigh` (info) for container `radarr` in `media` at ~72% of busy CFS periods throttled. Radarr stayed up, but imports, the UI/API and the media-normalize drain slowed down
+- **Root Cause**: Since #873 every Radarr import/upgrade runs the media-normalize Custom Script, which starts a detached `--drain` that runs ffmpeg remuxes and AC3 encodes inside the radarr container. ffmpeg uses every core it can get, and the main container's CPU limit (1000m) predates that work. The AC3 backfill Jobs (fixed in #889) added RescanMovie load on top. Inferred from the repository; live CPU usage was not read during triage
+- **Solution**: radarr main `limits.cpu` 1000m -> 2000m (`configuration/templates/helm-apps.tmpl`); `requests.cpu` stays 75m (measured idle, 2026-10-01 KubeCPUOvercommit entry), memory unchanged
+- **Prevention**: When a workload starts running encoders or other child processes in-container, revisit its CPU limit. After merge, check `rate(container_cpu_usage_seconds_total{namespace="media",container="radarr"}[5m])` and the working set against the 960Mi memory limit during encodes. Sonarr runs the same hook with the same 1000m limit and may need the same change
+
 ### 2026-11-30 - openclaw-operator TargetDown (HTTP 500 on every scrape)
 - **Issue**: `TargetDown` at 100% for `openclaw-system/openclaw-operator-metrics` from the first scrape after #434. Prometheus reached the HTTPS listener (`:8443`) and the operator pod had an endpoint, but every scrape returned `server returned HTTP status 500 Internal Server Error`. Operator metrics were the only thing lost
 - **Root Cause**: The pinned chart, openclaw-operator 0.40.0, runs the manager with `--metrics-secure=true`. controller-runtime's metrics authn/authz filter then creates a TokenReview and a SubjectAccessReview as the operator ServiceAccount for every request. The chart grants neither (its only metrics RBAC is the scraper-side `openclaw-operator-metrics-reader`), and the filter answers the failed API call with 500, not 401/403. Inferred from the 500 and the chart projection in `internal/verify/testdata/openclaw/`: operator logs and live RBAC could not be read during triage
