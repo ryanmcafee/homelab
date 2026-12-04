@@ -28,7 +28,9 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 1
-      activeDeadlineSeconds: 120
+      # Fits the worst case of retried GETs (values.yaml agentPolicy) and stays
+      # below the 5-minute schedule.
+      activeDeadlineSeconds: 240
       ttlSecondsAfterFinished: 3600
       template:
         metadata:
@@ -60,6 +62,10 @@ spec:
                       optional: true
                 - name: MAX_CONCURRENT_RUNS
                   value: {{ .Values.agentPolicy.maxConcurrentRuns | quote }}
+                - name: REQUEST_TIMEOUT_MS
+                  value: {{ .Values.agentPolicy.requestTimeoutMs | quote }}
+                - name: REQUEST_RETRIES
+                  value: {{ .Values.agentPolicy.requestRetries | quote }}
                 - name: BUN_RUNTIME_TRANSPILER_CACHE_PATH
                   value: "0"
               resources:
