@@ -32,6 +32,10 @@ spec:
         remoteAccess:
           {{- toYaml . | nindent 10 }}
         {{- end }}
+        {{- with .Values.plex.transcode }}
+        transcode:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ .Values.plex.namespace }}
@@ -100,14 +104,24 @@ spec:
           {{- toYaml $pms | nindent 10 }}
         {{- end }}
 
-        {{- if .Values.plex.extraVolumes }}
-        extraVolumes:
-          {{- toYaml .Values.plex.extraVolumes | nindent 10 }}
+        {{- $extraVolumes := default list .Values.plex.extraVolumes }}
+        {{- $extraVolumeMounts := default list .Values.plex.extraVolumeMounts }}
+        {{- with .Values.plex.transcode }}
+        {{- if .enabled }}
+        {{- /* The chart hardcodes /transcode as an emptyDir; Plex writes every session under its Transcode subdirectory. */}}
+        {{- $extraVolumes = append $extraVolumes (dict "name" "transcode-pvc" "persistentVolumeClaim" (dict "claimName" .pvcName)) }}
+        {{- $extraVolumeMounts = append $extraVolumeMounts (dict "name" "transcode-pvc" "mountPath" "/transcode/Transcode") }}
+        {{- end }}
         {{- end }}
 
-        {{- if .Values.plex.extraVolumeMounts }}
+        {{- if $extraVolumes }}
+        extraVolumes:
+          {{- toYaml $extraVolumes | nindent 10 }}
+        {{- end }}
+
+        {{- if $extraVolumeMounts }}
         extraVolumeMounts:
-          {{- toYaml .Values.plex.extraVolumeMounts | nindent 10 }}
+          {{- toYaml $extraVolumeMounts | nindent 10 }}
         {{- end }}
 
         {{- if .Values.plex.service }}

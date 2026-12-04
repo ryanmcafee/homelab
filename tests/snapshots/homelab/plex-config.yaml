@@ -92,6 +92,23 @@ spec:
       storage: 100Gi
 
 ---
+# Source: plex-config/templates/transcode-pvc.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: plex-transcode
+  namespace: media
+  labels:
+    app.kubernetes.io/part-of: plex
+    app.kubernetes.io/component: transcode-storage
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: democratic-csi-ssd
+  resources:
+    requests:
+      storage: 150Gi
+
+---
 # Source: plex-config/templates/kometa.yaml
 apiVersion: batch/v1
 kind: CronJob

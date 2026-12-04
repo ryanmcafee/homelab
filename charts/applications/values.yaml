@@ -174,16 +174,12 @@ plex:
       size: 100Gi
       accessMode: ReadWriteOnce
 
-    # Transcode directory (ephemeral for performance)
-    transcode:
-      enabled: true
-      storageClass: ""
-      accessMode: ReadWriteOnce
-      size: 20Gi
-      emptyDir:
-        enabled: true
-        medium: Memory
-        sizeLimit: 10Gi
+  # Dedicated /transcode claim (plex-config child chart).
+  transcode:
+    enabled: false
+    pvcName: plex-transcode
+    storageClassName: democratic-csi-ssd
+    size: 150Gi
 
   # Service configuration
   service:

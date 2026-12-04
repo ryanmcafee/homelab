@@ -175,17 +175,12 @@ plex:
       size: 100Gi
       accessMode: ReadWriteOnce
 
-    # Transcode directory (ephemeral for performance)
-    transcode:
-      enabled: true
-      storageClass: ""
-      accessMode: ReadWriteOnce
-      size: 20Gi
-      # Use emptyDir for better performance
-      emptyDir:
-        enabled: true
-        medium: Memory
-        sizeLimit: 10Gi
+  # Dedicated /transcode claim (plex-config child chart); off without democratic-csi.
+  transcode:
+    enabled: {{ $csi }}
+    pvcName: plex-transcode
+    storageClassName: {{ .Values.STORAGE_CLASS_SSD.Value }}
+    size: 150Gi
 
   # Service configuration
   service:
