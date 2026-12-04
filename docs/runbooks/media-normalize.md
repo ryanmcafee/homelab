@@ -114,7 +114,7 @@ These need a new download; the script leaves them untouched and counts them as f
 | `locked` | Another run holds `.<name>.remux.tmp.<ext>`; stale after `LOCK_STALE_MINUTES` |
 | `closed caption extraction failed` | Captions are skipped for that file; audio and text subtitles still run |
 | `no free sidecar name` | 20 different sidecars already exist for one language |
-| Pod `OOMKilled` | A `processing` line with no result names the file; its temp file skips it until `LOCK_STALE_MINUTES` |
+| Pod `OOMKilled` | A `processing` line with no result names the file; its temp file skips it until `LOCK_STALE_MINUTES`. Check for two large remuxes in flight (concurrency above 1) before raising the limit; the backfill runs one file at a time with a 4Gi limit |
 
 ## Backfill
 
@@ -134,8 +134,9 @@ kubectl -n media delete job radarr-media-normalize-backfill   # stop; the next J
 ```
 
 For a dry run, set `mediaNormalize.dryRun: true` in git first (or run the script with `--dry-run`
-in a one-off pod). `concurrency` (2) bounds parallel files; each remux reads and writes the whole
-file over NFS.
+in a one-off pod). The CronJobs set `concurrency: 1` (the script default is 2): each remux reads and
+writes the whole file over NFS, and two concurrent 4K remuxes OOMKilled the backfill at its old 2Gi
+limit (working set spiked to about 1.9Gi). The pod requests 1Gi and is limited to 4Gi.
 
 ## NZBGet extension
 

@@ -143,7 +143,8 @@ mediaNormalize:
   schedule: "0 3 * * *"
   # Plan and report only.
   dryRun: false
-  concurrency: 2
+  # One file at a time: two concurrent whole-file remuxes OOMKilled the 2Gi backfill.
+  concurrency: 1
   # Skip files modified more recently (still importing or upgrading).
   minAgeMinutes: 60
   # Comma-separated path substrings to skip.
@@ -174,13 +175,14 @@ mediaNormalize:
     repository: oven/bun
     tag: "1.4.5-slim"
     pullPolicy: IfNotPresent
+  # Concurrent remuxes spiked near 1.9Gi working set (ffmpeg plus NFS write-back page cache).
   resources:
     requests:
       cpu: 500m
-      memory: 512Mi
+      memory: 1Gi
     limits:
       cpu: 4000m
-      memory: 2Gi
+      memory: 4Gi
 
 # Hourly at minute 23, keeps the app wired to media-normalize.ts
 # (files/arr-media-hooks.ts, docs/runbooks/media-normalize.md): Import Extra
