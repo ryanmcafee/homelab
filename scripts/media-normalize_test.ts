@@ -21,7 +21,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "bun:test";
 import {
+  Arr,
   type AudioPlan,
+  buildContext,
+  Http,
   languageKey,
   needsRemux,
   planSubtitleTracks,
@@ -969,6 +972,7 @@ const context = (tools: Tools, overrides: Partial<RunContext> = {}) => {
     log: silent,
     isBusy: async () => null,
     afterChange: async () => {},
+    flushRescans: async () => {},
     state: null,
     ...overrides,
   };
@@ -1016,6 +1020,138 @@ test("processFile remuxes, verifies and renames over the original", async () => 
   assertEquals(readdirSync(dir), ["Show.S01E01.mkv"]);
   assertEquals(changed, [media]);
   assertEquals(tmp.startsWith(join(dir, ".")), true);
+});
+
+/**
+ * A backfill-style run over series folders against a fake Sonarr: events
+ * records every ffmpeg call and every /command POST in order.
+ */
+const arrRun = async (
+  episodes: Record<string, string[]>,
+  options: { eac3?: boolean; commandStatus?: number } = {},
+) => {
+  const dir = scratch();
+  const events: string[] = [];
+  const warnings: string[] = [];
+  const probes = new Map<string, Probe>();
+  const library = Object.keys(episodes).map((name, i) => ({
+    id: i + 1,
+    path: join(dir, name),
+  }));
+  for (const [name, files] of Object.entries(episodes)) {
+    mkdirSync(join(dir, name));
+    for (const file of files) {
+      const media = join(dir, name, file);
+      writeFileSync(media, "original");
+      probes.set(
+        media,
+        probeOf([
+          video(),
+          stream({
+            codec: options.eac3 === false ? "ac3" : "eac3",
+            channels: 6,
+            isDefault: true,
+          }),
+        ]),
+      );
+    }
+  }
+  const fetcher = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    const url = String(input);
+    if (url.endsWith("/api/v3/series")) return Response.json(library);
+    if (url.endsWith("/api/v3/command") && init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      events.push(`${body.name}:${body.seriesId}`);
+      return new Response("{}", { status: options.commandStatus ?? 201 });
+    }
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+  const config = readRunConfig([], {});
+  if (config === "help") throw new Error("help");
+  const http = new Http(fetcher);
+  const ctx = buildContext(
+    { ...config, minAgeMinutes: 0 },
+    (level, msg) => {
+      if (level === "warn") warnings.push(msg);
+    },
+    http,
+    {
+      arr: new Arr("sonarr", "http://sonarr.test", "key", http),
+      busyChecks: false,
+    },
+  );
+  ctx.tools = fakeTools(probes, (args) => {
+    const out = args[args.length - 1];
+    const original = [...probes.keys()].find(
+      (p) => tempPathFor(p) === out,
+    ) as string;
+    events.push(`ffmpeg:${original.slice(dir.length + 1)}`);
+    writeFileSync(out, "remuxed");
+    const before = probes.get(original) as Probe;
+    probes.set(out, remuxed(before, planAudio(before)));
+  });
+  let results: FileResult[];
+  try {
+    results = await runPool(walkMedia(dir), 1, (path) =>
+      processFile(path, ctx),
+    );
+  } finally {
+    await ctx.flushRescans();
+  }
+  return { events, warnings, results };
+};
+
+test("a backfill rescans each series once, when the walk leaves it", async () => {
+  const { events, results } = await arrRun({
+    A: ["e1.mkv", "e2.mkv", "e3.mkv"],
+    B: ["e1.mkv", "e2.mkv"],
+  });
+  assertEquals(
+    results.map((r) => r.status),
+    ["remuxed", "remuxed", "remuxed", "remuxed", "remuxed"],
+  );
+  assertEquals(events, [
+    "ffmpeg:A/e1.mkv",
+    "ffmpeg:A/e2.mkv",
+    "ffmpeg:A/e3.mkv",
+    "ffmpeg:B/e1.mkv",
+    "RescanSeries:1",
+    "ffmpeg:B/e2.mkv",
+    "RescanSeries:2",
+  ]);
+});
+
+test("a backfill that changes nothing posts no rescan", async () => {
+  const { events, results } = await arrRun(
+    { A: ["e1.mkv", "e2.mkv"] },
+    { eac3: false },
+  );
+  assertEquals(
+    results.map((r) => r.status),
+    ["unchanged", "unchanged"],
+  );
+  assertEquals(events, []);
+});
+
+test("a failing rescan is a warning and the run finishes", async () => {
+  const { events, warnings, results } = await arrRun(
+    { A: ["e1.mkv"], B: ["e1.mkv"] },
+    { commandStatus: 500 },
+  );
+  assertEquals(
+    results.map((r) => r.status),
+    ["remuxed", "remuxed"],
+  );
+  assertEquals(events, [
+    "ffmpeg:A/e1.mkv",
+    "ffmpeg:B/e1.mkv",
+    "RescanSeries:1",
+    "RescanSeries:2",
+  ]);
+  assertEquals(warnings, ["sonarr rescan failed", "sonarr rescan failed"]);
 });
 
 test("processFile extracts subtitles in the same ffmpeg pass as the remux", async () => {
