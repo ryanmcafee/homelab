@@ -243,6 +243,7 @@ sonarr:
               PLEX_TOKEN_FILE: /plex/plex-token
               ARR_URL: http://localhost:8989
               BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+            # Room for the hook's in-container --drain (ffmpeg remux over NFS); see radarr below.
             resources:
               requests:
                 cpu: 75m
@@ -430,6 +431,9 @@ radarr:
               PLEX_TOKEN_FILE: /plex/plex-token
               ARR_URL: http://localhost:7878
               BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+            # The hook's detached --drain (ffmpeg remux over NFS) runs in this container, and its NFS
+            # write-back page cache counts against the limit (docs/runbooks/media-normalize.md).
+            # At 960Mi / 1000m the API stalled, exportarr scrapes timed out and the container was OOM-killed.
             resources:
               requests:
                 cpu: 75m

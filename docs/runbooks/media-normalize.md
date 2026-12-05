@@ -170,7 +170,11 @@ NZBGet, and mount the `plex` Secret's `plex-token` at `/plex` (all optional, so 
 start without them). The hook only queues the file in `/config/media-normalize/queue` and starts a
 detached `--drain` that processes the queue one file at a time, so an import never waits for a
 remux; output goes to `/config/logs/media-normalize.log`. Entries left by a restart are drained by
-the next import, and the backfill covers anything else.
+the next import, and the backfill covers anything else. The drain runs inside the app container, so
+its ffmpeg and NFS write-back page cache count against the app's limits (2Gi for Radarr, 2560Mi for
+Sonarr, 2000m CPU each, in `configuration/templates/helm-apps.tmpl`; see the backfill paragraph
+above). Under smaller limits the app's API stalls, exportarr scrapes time out and the
+container is OOM-killed.
 
 The CronJobs `media/<app>-media-hooks` (hourly at :23, `files/arr-media-hooks.ts`, `mediaHooks` in
 the config chart values) keep the app wired: Import Extra Files on with `srt`, so the sidecars
