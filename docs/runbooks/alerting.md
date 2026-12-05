@@ -119,8 +119,8 @@ leaves it alone; the snapshot in `tests/snapshots/homelab/addons.yaml` shows the
 
 ## Rules
 
-The chart's `defaultRules` stay on (node, kubelet, volumes, targets, etcd once scraped) with two
-exceptions, both disabled in `defaultRules.disabled` and re-stated below:
+The chart's `defaultRules` stay on (node, kubelet, volumes, targets, etcd once scraped) with three
+exceptions, all disabled in `defaultRules.disabled` and re-stated below:
 
 - `CPUThrottlingHigh` gets a floor under its denominator. The chart's version divides throttled CFS
   periods by the periods a container ran in *at all*, so a container that is 99 % idle reads as
@@ -134,6 +134,18 @@ exceptions, both disabled in `defaultRules.disabled` and re-stated below:
   the `grpc_method` and `grpc_code` of `grpc_server_handled_total{job="kube-etcd"}` name what is
   failing; check `etcd_server_has_leader`, `talosctl -n <node> etcd status` and
   [control-plane-storage.md](./control-plane-storage.md) for slow-disk causes.
+- `AlertmanagerClusterCrashlooping` counts restarts from kube-state-metrics
+  (`kube_pod_container_status_restarts_total`) instead of `changes(process_start_time_seconds)`.
+  That metric is derived from the kernel boot time (`/proc/stat` btime), which drifts by about 1 s
+  on the Talos kernel, so every process's start time flips between two values 1 s apart. That read
+  as five restarts in 10 m, and with one replica as 100 % of instances crashlooping, a critical page
+  while Alertmanager had been up for five days with 0 restarts. Ratio, threshold, window, `for` and
+  severity are the chart's. When it fires, check the pod's restart count and last terminated
+  reason (`kubectl -n monitoring describe pod alertmanager-kube-prometheus-stack-alertmanager-0`)
+  and the previous container's log; a config the operator rejected shows up as
+  `AlertmanagerFailedReload` first. Other chart rules built on `process_start_time_seconds` (the
+  Prometheus and Prometheus Operator restart checks, for example) see the same jitter and are
+  follow-up candidates if they page falsely.
 
 Homelab rules live in `additionalPrometheusRulesMap`:
 
@@ -143,6 +155,7 @@ Homelab rules live in `additionalPrometheusRulesMap`:
 | homelab-control-plane | `NodeDiskWriteLatencyHigh` | warning | sda write latency > 50 ms for 10 m |
 | homelab-control-plane | `EtcdMetricsAbsent` | warning | no `kube-etcd` target up for 15 m, including the targets disappearing entirely ([control-plane-storage.md](./control-plane-storage.md)) |
 | homelab-control-plane | `etcdHighNumberOfFailedGRPCRequests` | warning / critical | >1 % for 10 m / >5 % for 5 m of etcd gRPC calls failed, per method, excluding `MemberPromote` |
+| homelab-control-plane | `AlertmanagerClusterCrashlooping` | critical | half or more Alertmanager replicas restarted more than 4 times in 10 m (kube-state-metrics), for 5 m |
 | homelab-infrastructure | `HomelabNodeNotReady` | critical | a node NotReady for 5 m |
 | homelab-infrastructure | `HomelabNodeUnderPressure` | warning | Memory/Disk/PID pressure for 10 m |
 | homelab-infrastructure | `HomelabEtcdQuorumAtRisk` | critical | fewer than 2 etcd members up for 5 m, zero included ([control-plane-storage.md](./control-plane-storage.md)) |
