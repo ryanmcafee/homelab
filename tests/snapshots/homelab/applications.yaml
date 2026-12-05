@@ -2177,7 +2177,7 @@ spec:
   source:
     repoURL: ghcr.io/berriai/litellm/chart
     chart: litellm
-    targetRevision: "1.111.1"
+    targetRevision: "1.112.2"
     helm:
       releaseName: litellm
       values: |
@@ -2186,7 +2186,7 @@ spec:
         # address litellm-gateway / litellm-backend / litellm-ui.
         fullnameOverride: litellm
         image:
-          tag: "1.111.1"
+          tag: "v1.112.2"
         masterKey:
           secretName: litellm-master-key-secret
           secretKey: master-key
