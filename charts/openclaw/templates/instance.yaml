@@ -88,6 +88,20 @@ spec:
   networking:
     service:
       type: {{ .Values.service.type }}
+    {{- $metrics := .Values.observability.metrics }}
+    {{- if and $metrics.enabled $metrics.serviceMonitor.enabled }}
+    # Unset, the operator NetworkPolicy admits only same-namespace peers to the
+    # metrics port, and Prometheus scrapes from its own namespace (TargetDown).
+    # Gateway and canvas ingress are unaffected.
+    metricsIngress:
+      from: AllowedPeers
+      allowedNamespaces:
+        - {{ required "observability.metrics.ingress.namespace is required with the ServiceMonitor" $metrics.ingress.namespace }}
+      {{- with $metrics.ingress.podSelector }}
+      podSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
     {{- if .Values.route.enabled }}
     httpRoute:
       enabled: true
