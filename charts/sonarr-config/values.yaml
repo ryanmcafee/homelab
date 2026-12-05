@@ -146,8 +146,8 @@ mediaNormalize:
   concurrency: 1
   # Skip files modified more recently (still importing or upgrading).
   minAgeMinutes: 60
-  # Comma-separated path substrings to skip.
-  exclude: ""
+  # Comma-separated path substrings to skip, case-insensitive; "sample" drops release sample clips.
+  exclude: "sample"
   activeDeadlineSeconds: 1209600
   ttlSecondsAfterFinished: 604800
   library:

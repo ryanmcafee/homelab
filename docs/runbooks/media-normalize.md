@@ -76,7 +76,7 @@ stripped or strippable) and pending (waiting for a sidecar).
 | `CONCURRENCY` / `--concurrency` | 2 | Files at once |
 | `MIN_AGE_MINUTES` / `--min-age-minutes` | 60 | Skip recently modified files |
 | `STATE_FILE` | unset | JSONL of finished files (path, size, mtime): a re-run skips them |
-| `EXCLUDE` | unset | Comma-separated path substrings to skip |
+| `EXCLUDE` | unset (`sample` in the backfill) | Comma-separated path substrings to skip, any case |
 | `SUBTITLE_LANGUAGES` | `eng,und` | Sidecar and image-strip languages (ISO 639-1 or -2); `all` for every language |
 | `FFMPEG`, `FFPROBE`, `FFMPEG_LIBRARY_PATH` | PATH | Binaries; with a library path both run through its `ld-linux-x86-64.so.2` |
 | `PLEX_URL`, `PLEX_TOKEN` | unset | Session check and folder refresh |

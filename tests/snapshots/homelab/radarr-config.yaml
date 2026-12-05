@@ -3733,7 +3733,7 @@ data:
      *   CONCURRENCY             files processed at once (default 2; --concurrency)
      *   MIN_AGE_MINUTES         skip files modified more recently (default 60)
      *   LOCK_STALE_MINUTES      an older temp file is a dead run's (default 360)
-     *   EXCLUDE                 comma-separated path substrings to skip
+     *   EXCLUDE                 comma-separated path substrings to skip (any case)
      *   SUBTITLE_LANGUAGES      sidecar languages (ISO 639-1 or -2); default eng,und; all for every language
      *   STATE_FILE              JSONL of processed files (path, size, mtime); resumes a walk
      *   FFMPEG, FFPROBE         binaries (default ffmpeg, ffprobe on PATH)
@@ -5022,7 +5022,8 @@ data:
       const { config } = ctx;
       const timeoutMs = config.ffmpegTimeoutMinutes * 60_000;
     
-      if (config.exclude.some((part) => media.includes(part)))
+      const mediaLower = media.toLowerCase();
+      if (config.exclude.some((part) => mediaLower.includes(part.toLowerCase())))
         return skip("excluded");
       const container = containerFor(media);
       if (!container) return skip("unsupported-container");
@@ -10238,7 +10239,7 @@ spec:
             app.kubernetes.io/part-of: radarr
             app.kubernetes.io/component: media-normalize
           annotations:
-            checksum/script: bc31e5a7de3eb02e2d6091311e738d940af49b5d4d32c6c1a66600ddc98c927a
+            checksum/script: 53cfc74efe4b8debc82350c06451144cf434204cd51d361deff7a6d83b592f1a
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
@@ -10284,7 +10285,7 @@ spec:
                 - name: MIN_AGE_MINUTES
                   value: "60"
                 - name: EXCLUDE
-                  value: ""
+                  value: "sample"
                 - name: STATE_FILE
                   value: "/movies/.media-normalize/state.jsonl"
                 - name: PLEX_URL
