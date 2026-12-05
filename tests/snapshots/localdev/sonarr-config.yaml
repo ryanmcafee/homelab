@@ -3840,7 +3840,7 @@ data:
         const child = spawn(process.execPath, [import.meta.path, "--drain"], {
           detached: true,
           stdio: ["ignore", out, out],
-          env: process.env,
+          env: childEnv(process.env),
         });
         child.unref();
       } finally {
@@ -3848,6 +3848,19 @@ data:
       }
       for (const { path, app } of entries) log("info", "queued", { path, app });
       return 0;
+    }
+    
+    /** The environment for the detached drainer: the hook variables removed, so
+     * it can never take itself for another Sonarr, Radarr or NZBGet hook call. */
+    export function childEnv(
+      env: Record<string, string | undefined>,
+    ): Record<string, string | undefined> {
+      const hookPrefixes = [...ARR_APPS.map((app) => `${app}_`), "NZBPP_"];
+      return Object.fromEntries(
+        Object.entries(env).filter(
+          ([key]) => !hookPrefixes.some((prefix) => key.startsWith(prefix)),
+        ),
+      );
     }
     
     const alive = (pid: number) => {
@@ -3936,6 +3949,9 @@ data:
       }
       const log = makeLogger(config.logFormat);
       try {
+        // Before hookTarget: the drainer must never re-queue itself, even if it
+        // inherited a hook environment.
+        if (config.drain) return await drain(config, log, http);
         const target = hookTarget(env);
         if (target?.kind === "test") return 0;
         if (target?.kind === "ignored") {
@@ -3957,7 +3973,6 @@ data:
           return await enqueue(entries, config, log);
         }
         if (config.bundleDir) return await bundleFfmpeg(config.bundleDir, log);
-        if (config.drain) return await drain(config, log, http);
         if (config.paths.length === 0)
           throw new Error("no PATH given (see --help)");
         return await backfill(config, log, http);
@@ -8324,7 +8339,7 @@ spec:
             app.kubernetes.io/part-of: sonarr
             app.kubernetes.io/component: media-normalize
           annotations:
-            checksum/script: 53cfc74efe4b8debc82350c06451144cf434204cd51d361deff7a6d83b592f1a
+            checksum/script: 176928f81aa4597a4e294fc32deec0d25653500304bda5778955d585bb1e641c
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
