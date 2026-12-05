@@ -97,6 +97,12 @@ importSweep:
     path: ""
     mountPath: /downloads
   timeoutSeconds: 3000
+  # Timeout of each API attempt (5 attempts). A Radarr at its CPU limit (e.g.
+  # during a media-normalize backfill) took over 60s for the history page.
+  # Worst case 5 x 180s + 120s backoff stays inside timeoutSeconds.
+  requestTimeoutSeconds: 180
+  # Newest grab history records read for matching; 500 is weeks of grabs.
+  historyRecords: 500
   pollSeconds: 2
   activeDeadlineSeconds: 3300
   # Short, so a transient failure's KubeJobFailed clears before the next runs.

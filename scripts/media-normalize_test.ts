@@ -21,7 +21,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "bun:test";
 import {
+  Arr,
   type AudioPlan,
+  backfillPaths,
+  buildContext,
+  Http,
+  type Logger,
+  type LogLevel,
   languageKey,
   needsRemux,
   planSubtitleTracks,
@@ -1557,4 +1563,210 @@ test("runPool records a file whose work throws as failed and keeps going", async
     },
     { path: "/b.mkv", status: "unchanged", sidecars: [] },
   ]);
+});
+
+interface ArrCall {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+/** A Sonarr that lists series and records every request; rescans go to events. */
+const fakeSonarr = (
+  series: { id: number; path: string }[],
+  events: string[],
+  calls: ArrCall[],
+  options: { failCommand?: boolean } = {},
+) =>
+  new Arr(
+    "sonarr",
+    "http://sonarr",
+    "key",
+    new Http((async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      calls.push({ method, path: url.pathname, body });
+      if (url.pathname === "/api/v3/series") {
+        return new Response(JSON.stringify(series));
+      }
+      if (url.pathname === "/api/v3/command" && method === "POST") {
+        events.push(`rescan:${body.seriesId}`);
+        if (options.failCommand) return new Response("busy", { status: 503 });
+        return new Response("{}");
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch),
+  );
+
+/** Remuxes every file it is given; each remux goes to events. */
+const remuxingTools = (events: string[]): Tools => {
+  const before = probeOf([
+    video(),
+    stream({ codec: "eac3", channels: 6, isDefault: true }),
+  ]);
+  const outputs = new Map<string, Probe>();
+  return {
+    probe: async (path) => outputs.get(path) ?? before,
+    ffmpeg: async (args) => {
+      const out = args[args.length - 1];
+      events.push(`remux:${out}`);
+      writeFileSync(out, "remuxed");
+      outputs.set(out, remuxed(before, planAudio(before)));
+    },
+  };
+};
+
+const arrContext = (
+  arr: Arr,
+  log: Logger,
+  tools: Tools,
+  options: { arrId?: number; deferRescans?: boolean },
+) => {
+  const config = readRunConfig([], {});
+  if (config === "help") throw new Error("help");
+  const ctx = buildContext({ ...config, minAgeMinutes: 0 }, log, new Http(), {
+    arr,
+    busyChecks: false,
+    ...options,
+  });
+  ctx.tools = tools;
+  return ctx;
+};
+
+test("backfill sends one rescan per series, after the walk leaves its folder", async () => {
+  const root = scratch();
+  const seriesA = join(root, "A");
+  const seriesB = join(root, "B");
+  mkdirSync(join(seriesA, "Season 1"), { recursive: true });
+  mkdirSync(seriesB);
+  const files = [
+    join(seriesA, "Season 1", "A.S01E01.mkv"),
+    join(seriesA, "Season 1", "A.S01E02.mkv"),
+    join(seriesA, "Season 1", "A.S01E03.mkv"),
+    join(seriesB, "B.S01E01.mkv"),
+  ];
+  for (const file of files) writeFileSync(file, "original");
+  const events: string[] = [];
+  const calls: ArrCall[] = [];
+  const arr = fakeSonarr(
+    [
+      { id: 1, path: seriesA },
+      { id: 2, path: seriesB },
+    ],
+    events,
+    calls,
+  );
+  const ctx = arrContext(arr, silent, remuxingTools(events), {
+    deferRescans: true,
+  });
+  const results = await backfillPaths(walkMedia(root), 1, ctx);
+  assertEquals(
+    results.map((r) => r.status),
+    ["remuxed", "remuxed", "remuxed", "remuxed"],
+  );
+  assertEquals(events, [
+    ...files.slice(0, 3).map((f) => `remux:${tempPathFor(f)}`),
+    "rescan:1",
+    `remux:${tempPathFor(files[3])}`,
+    "rescan:2",
+  ]);
+  assertEquals(
+    calls.filter((c) => c.path === "/api/v3/command").map((c) => c.body),
+    [
+      { name: "RescanSeries", seriesId: 1 },
+      { name: "RescanSeries", seriesId: 2 },
+    ],
+  );
+  assertEquals(calls.filter((c) => c.path === "/api/v3/series").length, 1);
+});
+
+test("backfill logs a failed rescan as a warning and keeps going", async () => {
+  const root = scratch();
+  const series = join(root, "A");
+  mkdirSync(series);
+  writeFileSync(join(series, "A.S01E01.mkv"), "original");
+  const events: string[] = [];
+  const logged: { level: LogLevel; msg: string }[] = [];
+  const log: Logger = (level, msg) => {
+    logged.push({ level, msg });
+  };
+  const arr = fakeSonarr([{ id: 7, path: series }], events, [], {
+    failCommand: true,
+  });
+  const results = await backfillPaths(
+    walkMedia(root),
+    1,
+    arrContext(arr, log, remuxingTools(events), { deferRescans: true }),
+  );
+  assertEquals(
+    results.map((r) => r.status),
+    ["remuxed"],
+  );
+  assertEquals(
+    events.filter((e) => e.startsWith("rescan:")),
+    ["rescan:7"],
+  );
+  assert(
+    logged.some((l) => l.level === "warn" && l.msg === "sonarr rescan failed"),
+    JSON.stringify(logged),
+  );
+  assert(!logged.some((l) => l.level === "error"), JSON.stringify(logged));
+});
+
+test("backfill sends no rescan for a file the arr does not manage", async () => {
+  const root = scratch();
+  writeFileSync(join(root, "Loose.S01E01.mkv"), "original");
+  const events: string[] = [];
+  const calls: ArrCall[] = [];
+  const logged: string[] = [];
+  const log: Logger = (_level, msg) => {
+    logged.push(msg);
+  };
+  const arr = fakeSonarr([{ id: 1, path: join(root, "Other") }], events, calls);
+  const results = await backfillPaths(
+    walkMedia(root),
+    1,
+    arrContext(arr, log, remuxingTools(events), { deferRescans: true }),
+  );
+  assertEquals(
+    results.map((r) => r.status),
+    ["remuxed"],
+  );
+  assertEquals(
+    calls.filter((c) => c.method === "POST"),
+    [],
+  );
+  assert(
+    logged.includes("not managed by sonarr, no rescan"),
+    JSON.stringify(logged),
+  );
+});
+
+test("without deferRescans each changed file is rescanned at once with the known id", async () => {
+  const root = scratch();
+  const first = join(root, "A.S01E01.mkv");
+  const second = join(root, "A.S01E02.mkv");
+  for (const file of [first, second]) writeFileSync(file, "original");
+  const events: string[] = [];
+  const calls: ArrCall[] = [];
+  const ctx = arrContext(
+    fakeSonarr([], events, calls),
+    silent,
+    remuxingTools(events),
+    { arrId: 42 },
+  );
+  await processFile(first, ctx);
+  assertEquals(events, [`remux:${tempPathFor(first)}`, "rescan:42"]);
+  await processFile(second, ctx);
+  assertEquals(events, [
+    `remux:${tempPathFor(first)}`,
+    "rescan:42",
+    `remux:${tempPathFor(second)}`,
+    "rescan:42",
+  ]);
+  assertEquals(
+    calls.filter((c) => c.path === "/api/v3/series"),
+    [],
+  );
 });
