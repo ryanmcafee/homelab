@@ -4154,9 +4154,11 @@ spec:
         # off a handful of samples. Turned off here; the tuned copy with that
         # floor is in additionalPrometheusRulesMap below. The same goes for
         # etcdHighNumberOfFailedGRPCRequests, re-stated below without
-        # MemberPromote.
+        # MemberPromote, and for AlertmanagerClusterCrashlooping, re-stated
+        # below on kube-state-metrics restart counts.
         defaultRules:
           disabled:
+            AlertmanagerClusterCrashlooping: true
             CPUThrottlingHigh: true
             etcdHighNumberOfFailedGRPCRequests: true
 
@@ -4243,6 +4245,29 @@ spec:
                     annotations:
                       summary: 'etcd cluster has high number of failed grpc requests.'
                       description: 'etcd cluster "{{ $labels.job }}": {{ $value }}% of requests for {{ $labels.grpc_method }} failed on etcd instance {{ $labels.instance }}.'
+                  # AlertmanagerClusterCrashlooping, re-stated from the chart's
+                  # alertmanager mixin (defaultRules.disabled turns the chart's
+                  # own copy off). The chart counts
+                  # changes(process_start_time_seconds[10m]) > 4, and that metric
+                  # is derived from the kernel boot time (/proc/stat btime), which
+                  # drifts by about 1 s on the Talos kernel: every process's start
+                  # time flips between two adjacent values, five "restarts" in 10m
+                  # with none behind them, and with one replica that is 100 % of
+                  # instances at critical. kube-state-metrics' restart counter
+                  # comes from the kubelet's container status and moves only on a
+                  # real restart. Ratio, threshold, window, for and severity are
+                  # the chart's; the static service label keeps routing the same.
+                  # The pod regex follows the release name kube-prometheus-stack.
+                  - alert: AlertmanagerClusterCrashlooping
+                    expr: '(count by (namespace) (increase(kube_pod_container_status_restarts_total{job="kube-state-metrics", namespace="monitoring", container="alertmanager", pod=~"alertmanager-kube-prometheus-stack-alertmanager-[0-9]+"}[10m]) > 4) / count by (namespace) (kube_pod_container_info{job="kube-state-metrics", namespace="monitoring", container="alertmanager", pod=~"alertmanager-kube-prometheus-stack-alertmanager-[0-9]+"})) >= 0.5'
+                    for: 5m
+                    labels:
+                      severity: critical
+                      service: kube-prometheus-stack-alertmanager
+                    annotations:
+                      summary: 'Half or more of the Alertmanager instances within the same cluster are crashlooping.'
+                      description: '{{ $value | humanizePercentage }} of Alertmanager instances have restarted at least 5 times in the last 10m.'
+                      runbook_url: 'https://runbooks.prometheus-operator.dev/runbooks/alertmanager/alertmanagerclustercrashlooping'
                   - alert: EtcdMetricsAbsent
                     expr: 'absent(up{job="kube-etcd"} == 1)'
                     for: 15m

@@ -691,6 +691,9 @@ kube-prometheus-stack:
       CPUThrottlingHigh: true
       # Replaced by the homelab copy without MemberPromote (template comment).
       etcdHighNumberOfFailedGRPCRequests: true
+      # process_start_time_seconds jitters by 1 s with the kernel btime; replaced
+      # by the homelab copy counting kube-state-metrics restarts (template comment).
+      AlertmanagerClusterCrashlooping: true
 
   kubeStateMetrics:
     enabled: true
