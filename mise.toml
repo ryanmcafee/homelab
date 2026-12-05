@@ -9,7 +9,7 @@ pipx = "1.19.2"
 node = "26.13.1"
 
 # Infrastructure as Code
-terraform = "1.17.2"
+terraform = "1.17.3"
 terragrunt = "1.2.4"
 packer = "latest"
 
