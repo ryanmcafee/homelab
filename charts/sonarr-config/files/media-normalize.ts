@@ -322,6 +322,7 @@ export interface RunContext {
   log: Logger;
   isBusy(path: string): Promise<string | null>;
   afterChange(path: string, result: FileResult): Promise<void>;
+  flushRescans(): Promise<void>;
   state: StateStore | null;
 }
 
@@ -1737,12 +1738,15 @@ export class Arr {
     return folders;
   }
 
-  async rescan(path: string, knownId = 0): Promise<boolean> {
-    const id =
+  async resolveId(path: string, knownId = 0): Promise<number> {
+    return (
       knownId ||
       (await this.library()).find((item) => under(path, item.path))?.id ||
-      0;
-    if (!id) return false;
+      0
+    );
+  }
+
+  async rescanId(id: number): Promise<void> {
     const body =
       this.app === "sonarr"
         ? { name: "RescanSeries", seriesId: id }
@@ -1751,7 +1755,57 @@ export class Arr {
       method: "POST",
       body: JSON.stringify(body),
     });
-    return true;
+  }
+}
+
+/**
+ * Coalesces Sonarr/Radarr rescans: one RescanSeries/RescanMovie per series or
+ * movie instead of one per changed file. A rescan reads every file of the
+ * series, so a rescan per file during a walk is quadratic. walkMedia visits one
+ * series folder at a time, so the pending IDs are flushed when a change for a
+ * new ID arrives, and once more when the run ends.
+ */
+export class RescanBatch {
+  private readonly pending = new Set<number>();
+
+  constructor(
+    private readonly arr: Arr,
+    private readonly log: Logger,
+  ) {}
+
+  async add(path: string, knownId = 0): Promise<void> {
+    let id: number;
+    try {
+      id = await this.arr.resolveId(path, knownId);
+    } catch (error) {
+      this.log("warn", `${this.arr.app} rescan failed`, {
+        path,
+        error: errorMessage(error),
+      });
+      return;
+    }
+    if (!id) {
+      this.log("info", `not managed by ${this.arr.app}, no rescan`, { path });
+      return;
+    }
+    if (this.pending.has(id)) return;
+    if (this.pending.size > 0) await this.flush();
+    this.pending.add(id);
+  }
+
+  async flush(): Promise<void> {
+    const ids = [...this.pending];
+    this.pending.clear();
+    for (const id of ids) {
+      try {
+        await this.arr.rescanId(id);
+      } catch (error) {
+        this.log("warn", `${this.arr.app} rescan failed`, {
+          id,
+          error: errorMessage(error),
+        });
+      }
+    }
   }
 }
 
@@ -1806,17 +1860,23 @@ export async function runPool(
   return results;
 }
 
-function buildContext(
+export function buildContext(
   config: RunConfig,
   log: Logger,
   http: Http,
-  options: { arr: Arr | null; arrId?: number; busyChecks: boolean },
+  options: {
+    arr: Arr | null;
+    arrId?: number;
+    busyChecks: boolean;
+    rescans?: RescanBatch | null;
+  },
 ): RunContext {
   const plex =
     config.plexUrl && config.plexToken
       ? new Plex(config.plexUrl, config.plexToken, http)
       : null;
   const { arr } = options;
+  const rescans = options.rescans ?? (arr ? new RescanBatch(arr, log) : null);
   return {
     config,
     log,
@@ -1862,14 +1922,10 @@ function buildContext(
         }
       };
       if (plex) await step("Plex refresh", () => plex.refresh(path));
-      if (arr) {
-        const found = await step(`${arr.app} rescan`, () =>
-          arr.rescan(path, options.arrId ?? 0),
-        );
-        if (found === false) {
-          log("info", `not managed by ${arr.app}, no rescan`, { path });
-        }
-      }
+      if (rescans) await rescans.add(path, options.arrId ?? 0);
+    },
+    async flushRescans() {
+      if (rescans) await rescans.flush();
     },
   };
 }
@@ -1894,10 +1950,9 @@ async function backfill(
   async function* everything() {
     for (const root of roots) yield* walkMedia(root);
   }
-  const results = await runPool(
-    everything(),
-    config.concurrency,
-    async (path) => {
+  let results: FileResult[];
+  try {
+    results = await runPool(everything(), config.concurrency, async (path) => {
       const result = await processFile(path, ctx);
       if (
         result.status !== "skipped" ||
@@ -1906,8 +1961,10 @@ async function backfill(
         logResult(log, result);
       }
       return result;
-    },
-  );
+    });
+  } finally {
+    await ctx.flushRescans();
+  }
   const summary = summarize(results);
   const failed = summary.byStatus.failed ?? 0;
   log(
@@ -2029,6 +2086,19 @@ async function drain(
     }
   }
   let failed = 0;
+  const arrs = new Map<
+    string,
+    { arr: Arr | null; rescans: RescanBatch | null }
+  >();
+  const arrFor = (app: string) => {
+    let found = arrs.get(app);
+    if (!found) {
+      const arr = makeArr(config, http, app);
+      found = { arr, rescans: arr ? new RescanBatch(arr, log) : null };
+      arrs.set(app, found);
+    }
+    return found;
+  };
   try {
     for (let progressed = true; progressed; ) {
       progressed = false;
@@ -2040,10 +2110,12 @@ async function drain(
         const entry: unknown = JSON.parse(await readFile(entryPath, "utf8"));
         const path = text(field(entry, "path"));
         const app = text(field(entry, "app"));
+        const { arr, rescans } = arrFor(app);
         const ctx = buildContext({ ...config, minAgeMinutes: 0 }, log, http, {
-          arr: makeArr(config, http, app),
+          arr,
           arrId: numberOr(field(entry, "id"), 0),
           busyChecks: false,
+          rescans,
         });
         const result: FileResult = path
           ? await processFile(path, ctx)
@@ -2061,6 +2133,7 @@ async function drain(
       }
     }
   } finally {
+    for (const { rescans } of arrs.values()) await rescans?.flush();
     await rm(lock, { force: true });
   }
   return failed > 0 ? 1 : 0;
