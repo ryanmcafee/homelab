@@ -203,7 +203,7 @@ mediaNormalize:
   schedule: "0 3 * * *"
   # Plan and report only.
   dryRun: false
-  concurrency: 2
+  concurrency: 1
   # Skip files modified more recently (still importing or upgrading).
   minAgeMinutes: 60
   # Comma-separated path substrings to skip.
@@ -240,7 +240,7 @@ mediaNormalize:
       memory: 512Mi
     limits:
       cpu: 4000m
-      memory: 2Gi
+      memory: 4Gi
 
 # Hourly at minute 23, keeps the app wired to media-normalize.ts
 # (files/arr-media-hooks.ts, docs/runbooks/media-normalize.md): Import Extra
