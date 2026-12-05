@@ -134,8 +134,9 @@ kubectl -n media delete job radarr-media-normalize-backfill   # stop; the next J
 ```
 
 For a dry run, set `mediaNormalize.dryRun: true` in git first (or run the script with `--dry-run`
-in a one-off pod). `concurrency` (2) bounds parallel files; each remux reads and writes the whole
-file over NFS.
+in a one-off pod). `concurrency` (1) bounds parallel files; each remux reads and writes the whole
+file over NFS. Page cache for those NFS writes counts against the pod's memory and cannot be freed
+until TrueNAS has the data, so the backfill runs one file at a time under a 4Gi limit.
 
 ## NZBGet extension
 
