@@ -101,6 +101,10 @@ spec:
                   value: {{ .dryRun | toString | quote }}
                 - name: TIMEOUT_SECONDS
                   value: {{ .timeoutSeconds | toString | quote }}
+                - name: REQUEST_TIMEOUT_SECONDS
+                  value: {{ .requestTimeoutSeconds | toString | quote }}
+                - name: HISTORY_RECORDS
+                  value: {{ .historyRecords | toString | quote }}
                 - name: POLL_SECONDS
                   value: {{ .pollSeconds | toString | quote }}
                 - name: MIN_SCORE

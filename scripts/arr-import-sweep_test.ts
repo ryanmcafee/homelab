@@ -443,6 +443,24 @@ test("readConfig takes ARR_API_KEY without reading config.xml", () => {
   assertEquals(config.apiKey, "k");
 });
 
+test("readConfig reads REQUEST_TIMEOUT_SECONDS with a default of 60 and a floor of 1", () => {
+  const base = {
+    ARR_APP: "sonarr",
+    ARR_URL: "u",
+    IMPORT_PATH: "p",
+    ARR_API_KEY: "k",
+  };
+  const timeout = (env: Record<string, string>) => {
+    const config = readConfig([], { ...base, ...env }, () => "");
+    assert(config !== "help");
+    return config.requestTimeoutSeconds;
+  };
+  assertEquals(timeout({}), 60);
+  assertEquals(timeout({ REQUEST_TIMEOUT_SECONDS: "180" }), 180);
+  assertEquals(timeout({ REQUEST_TIMEOUT_SECONDS: "0" }), 1);
+  assertThrows(() => timeout({ REQUEST_TIMEOUT_SECONDS: "soon" }));
+});
+
 test("the Sonarr and Radarr chart copies are identical", () => {
   const read = (chart: string) =>
     readFileSync(
@@ -709,6 +727,65 @@ test("Client gives up after the last attempt and once means one attempt", async 
     );
   } catch {}
   assertEquals(once.calls(), 1);
+});
+
+test("Client times out each attempt after timeoutMs and reports the TimeoutError", async () => {
+  let calls = 0;
+  const hang = async (_input: unknown, init?: RequestInit) => {
+    calls++;
+    const signal = init?.signal;
+    return await new Promise<Response>((_resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("not aborted")), 5000);
+      signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      });
+    });
+  };
+  const started = Date.now();
+  let message = "";
+  try {
+    await new Client(
+      "http://app",
+      {},
+      Object.assign(hang, { preconnect: fetch.preconnect }) as typeof fetch,
+      { ...noSleep, attempts: 2, timeoutMs: 50 },
+    ).request("GET", "/history");
+  } catch (error) {
+    message = String(error);
+  }
+  assertStringIncludes(message, "after 2 attempt(s)");
+  assertStringIncludes(message, "TimeoutError");
+  assertEquals(calls, 2);
+  assert(Date.now() - started < 4000, "the timeout was not applied");
+});
+
+test("main passes REQUEST_TIMEOUT_SECONDS to each request and HISTORY_RECORDS as the page size", async () => {
+  const calls: string[] = [];
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const inner = fakeFetch(sonarrRoutes([]), calls);
+  const recording = Object.assign(
+    async (input: string | URL | Request, init?: RequestInit) => {
+      signals.push(init?.signal);
+      return await inner(input, init);
+    },
+    { preconnect: fetch.preconnect },
+  ) as typeof fetch;
+  const code = await main(
+    ["--dry-run"],
+    { ...sonarrEnv, HISTORY_RECORDS: "500", REQUEST_TIMEOUT_SECONDS: "180" },
+    recording,
+  );
+  assertEquals(code, 0);
+  const history = calls.filter((call) =>
+    call.startsWith("GET /api/v3/history"),
+  );
+  assertEquals(history.length, 1);
+  assertEquals(
+    new URLSearchParams(history[0].split("?")[1]).get("pageSize"),
+    "500",
+  );
+  assert(signals.length > 0 && signals.every((s) => s instanceof AbortSignal));
 });
 
 test("findSameCommand finds the command already acting on the same files", () => {

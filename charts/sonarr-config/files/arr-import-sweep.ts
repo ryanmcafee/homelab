@@ -42,6 +42,8 @@
  *   REMOVE_NON_ENGLISH true: blocklist and delete non-English releases (--remove-non-english)
  *   RETRY_ATTEMPTS     attempts per API call (default 5)
  *   RETRY_DELAY_SECONDS first backoff, doubled per attempt (default 8: 8+16+32+64 s)
+ *   REQUEST_TIMEOUT_SECONDS timeout of each attempt (default 60, minimum 1); a busy
+ *                      app can take longer than that for a large history page
  */
 
 import { lstatSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -65,6 +67,7 @@ export interface Config {
   removeNonEnglish: boolean;
   retryAttempts: number;
   retryDelaySeconds: number;
+  requestTimeoutSeconds: number;
 }
 
 export interface ParsedRelease {
@@ -204,6 +207,7 @@ export function readConfig(
     removeNonEnglish,
     retryAttempts: Math.max(1, num("RETRY_ATTEMPTS", 5)),
     retryDelaySeconds: num("RETRY_DELAY_SECONDS", 8),
+    requestTimeoutSeconds: Math.max(1, num("REQUEST_TIMEOUT_SECONDS", 60)),
   };
 }
 
@@ -568,12 +572,15 @@ export interface RetryPolicy {
   attempts: number;
   delayMs: number;
   sleep: (ms: number) => Promise<void>;
+  /** Per-attempt request timeout (default 60 s). */
+  timeoutMs?: number;
 }
 
 export const DEFAULT_RETRY: RetryPolicy = {
   attempts: 5,
   delayMs: 8000,
   sleep: (ms) => Bun.sleep(ms),
+  timeoutMs: 60_000,
 };
 
 /** An HTTP answer that retrying cannot change (4xx other than 429). */
@@ -612,7 +619,7 @@ export class Client {
           method,
           headers: { ...this.headers, "Content-Type": "application/json" },
           body: body === undefined ? undefined : JSON.stringify(body),
-          signal: AbortSignal.timeout(60_000),
+          signal: AbortSignal.timeout(this.retry.timeoutMs ?? 60_000),
         });
         if (response.ok) {
           const text = await response.text();
@@ -941,6 +948,7 @@ class Sweep {
       attempts: config.retryAttempts,
       delayMs: config.retryDelaySeconds * 1000,
       sleep,
+      timeoutMs: config.requestTimeoutSeconds * 1000,
     };
     this.arr = new Client(
       `${config.url}/api/v3`,

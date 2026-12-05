@@ -55,7 +55,10 @@ dependencies beyond ffmpeg/ffprobe that have the ac3 encoder; tests in
   `EXCLUDE` entry and hidden files (backups such as `.name.mkv.orig` are never touched).
 - A failed file is logged and counted; the walk continues and exits 1 at the end.
 - After a change: Plex refreshes the file's folder and Sonarr/Radarr rescans the series/movie, so
-  the new stream layout and the sidecars (as extra files) show up.
+  the new stream layout and the sidecars (as extra files) show up. A backfill sends one rescan per
+  series/movie once the walk has left its folder (and the rest at the end), not one per file: a
+  whole-series disk scan per remuxed episode kept Sonarr at its CPU limit and probed the next
+  file's half-written `.remux.tmp`. The import hook and NZBGet still rescan each file at once.
 
 ## Run
 

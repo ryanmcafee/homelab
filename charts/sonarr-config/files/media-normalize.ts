@@ -1737,12 +1737,16 @@ export class Arr {
     return folders;
   }
 
-  async rescan(path: string, knownId = 0): Promise<boolean> {
-    const id =
+  /** The series/movie id whose folder holds path, 0 when unmanaged; the library is cached. */
+  async resolveId(path: string, knownId = 0): Promise<number> {
+    return (
       knownId ||
       (await this.library()).find((item) => under(path, item.path))?.id ||
-      0;
-    if (!id) return false;
+      0
+    );
+  }
+
+  async rescanId(id: number): Promise<void> {
     const body =
       this.app === "sonarr"
         ? { name: "RescanSeries", seriesId: id }
@@ -1751,6 +1755,12 @@ export class Arr {
       method: "POST",
       body: JSON.stringify(body),
     });
+  }
+
+  async rescan(path: string, knownId = 0): Promise<boolean> {
+    const id = await this.resolveId(path, knownId);
+    if (!id) return false;
+    await this.rescanId(id);
     return true;
   }
 }
@@ -1806,18 +1816,65 @@ export async function runPool(
   return results;
 }
 
-function buildContext(
+export interface BatchedContext extends RunContext {
+  /**
+   * Sends one rescan per pending series/movie id except the one current
+   * (a path) belongs to; without current, sends every pending rescan. Never
+   * throws: a failed rescan is logged as a warning.
+   */
+  flushRescans(current?: string): Promise<void>;
+}
+
+/**
+ * deferRescans (backfill): afterChange only records the series/movie id, and
+ * flushRescans sends one RescanSeries/RescanMovie per id once the walk has left
+ * its folder, instead of one whole-series disk scan per remuxed file while the
+ * next file's hidden .remux.tmp is still being written.
+ */
+export function buildContext(
   config: RunConfig,
   log: Logger,
   http: Http,
-  options: { arr: Arr | null; arrId?: number; busyChecks: boolean },
-): RunContext {
+  options: {
+    arr: Arr | null;
+    arrId?: number;
+    busyChecks: boolean;
+    deferRescans?: boolean;
+  },
+): BatchedContext {
   const plex =
     config.plexUrl && config.plexToken
       ? new Plex(config.plexUrl, config.plexToken, http)
       : null;
   const { arr } = options;
+  const pending = new Set<number>();
   return {
+    async flushRescans(current) {
+      if (!arr || pending.size === 0) return;
+      let keep = 0;
+      if (current) {
+        try {
+          keep = await arr.resolveId(current);
+        } catch (error) {
+          log("warn", `${arr.app} library unavailable`, {
+            path: current,
+            error: errorMessage(error),
+          });
+        }
+      }
+      const ids = [...pending].filter((id) => id !== keep);
+      for (const id of ids) pending.delete(id);
+      for (const id of ids) {
+        try {
+          await arr.rescanId(id);
+        } catch (error) {
+          log("warn", `${arr.app} rescan failed`, {
+            id,
+            error: errorMessage(error),
+          });
+        }
+      }
+    },
     config,
     log,
     state: null,
@@ -1853,7 +1910,10 @@ function buildContext(
       return null;
     },
     async afterChange(path) {
-      const step = async (name: string, action: () => Promise<unknown>) => {
+      const step = async <T>(
+        name: string,
+        action: () => Promise<T>,
+      ): Promise<T | null> => {
         try {
           return await action();
         } catch (error) {
@@ -1862,7 +1922,15 @@ function buildContext(
         }
       };
       if (plex) await step("Plex refresh", () => plex.refresh(path));
-      if (arr) {
+      if (arr && options.deferRescans) {
+        const id = await step(`${arr.app} library lookup`, () =>
+          arr.resolveId(path, options.arrId ?? 0),
+        );
+        if (id) pending.add(id);
+        else if (id === 0) {
+          log("info", `not managed by ${arr.app}, no rescan`, { path });
+        }
+      } else if (arr) {
         const found = await step(`${arr.app} rescan`, () =>
           arr.rescan(path, options.arrId ?? 0),
         );
@@ -1880,6 +1948,32 @@ function logResult(log: Logger, result: FileResult) {
   log(level, status, { path, ...rest });
 }
 
+/**
+ * Processes the walk in order. Before each file, the rescans of the folders the
+ * walk has left are sent; whatever is still pending is sent at the end.
+ */
+export async function backfillPaths(
+  paths: AsyncIterable<string>,
+  concurrency: number,
+  ctx: BatchedContext,
+): Promise<FileResult[]> {
+  try {
+    return await runPool(paths, concurrency, async (path) => {
+      await ctx.flushRescans(path);
+      const result = await processFile(path, ctx);
+      if (
+        result.status !== "skipped" ||
+        result.reason !== "already-processed"
+      ) {
+        logResult(ctx.log, result);
+      }
+      return result;
+    });
+  } finally {
+    await ctx.flushRescans();
+  }
+}
+
 async function backfill(
   config: RunConfig,
   log: Logger,
@@ -1888,26 +1982,14 @@ async function backfill(
   const ctx = buildContext(config, log, http, {
     arr: makeArr(config, http),
     busyChecks: true,
+    deferRescans: true,
   });
   if (config.stateFile) ctx.state = await fileStateStore(config.stateFile);
   const roots = config.paths;
   async function* everything() {
     for (const root of roots) yield* walkMedia(root);
   }
-  const results = await runPool(
-    everything(),
-    config.concurrency,
-    async (path) => {
-      const result = await processFile(path, ctx);
-      if (
-        result.status !== "skipped" ||
-        result.reason !== "already-processed"
-      ) {
-        logResult(log, result);
-      }
-      return result;
-    },
-  );
+  const results = await backfillPaths(everything(), config.concurrency, ctx);
   const summary = summarize(results);
   const failed = summary.byStatus.failed ?? 0;
   log(
