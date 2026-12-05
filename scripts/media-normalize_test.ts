@@ -1109,6 +1109,25 @@ test("processFile keeps the original when ffmpeg fails", async () => {
   assertEquals(readdirSync(dir), ["movie.mkv"]);
 });
 
+test("processFile skips EXCLUDE matches regardless of case", async () => {
+  const dir = scratch();
+  const tools = fakeTools(new Map(), () => {
+    throw new Error("must not run");
+  });
+  const config = readRunConfig([], { EXCLUDE: "sample" });
+  if (config === "help") throw new Error("help");
+  const ctx = context(tools, { config: { ...config, minAgeMinutes: 0 } });
+  for (const name of [
+    "Sample.mkv",
+    "movie.sample-cinefile.mkv",
+    "x_SAMPLE.avi",
+  ]) {
+    const media = join(dir, name);
+    writeFileSync(media, "original");
+    assertEquals((await processFile(media, ctx)).reason, "excluded", name);
+  }
+});
+
 test("processFile skips recent, busy, locked and unsupported files", async () => {
   const dir = scratch();
   const media = join(dir, "movie.mkv");

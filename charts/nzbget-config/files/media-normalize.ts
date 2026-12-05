@@ -50,7 +50,7 @@
  *   CONCURRENCY             files processed at once (default 2; --concurrency)
  *   MIN_AGE_MINUTES         skip files modified more recently (default 60)
  *   LOCK_STALE_MINUTES      an older temp file is a dead run's (default 360)
- *   EXCLUDE                 comma-separated path substrings to skip
+ *   EXCLUDE                 comma-separated path substrings to skip (any case)
  *   SUBTITLE_LANGUAGES      sidecar languages (ISO 639-1 or -2); default eng,und; all for every language
  *   STATE_FILE              JSONL of processed files (path, size, mtime); resumes a walk
  *   FFMPEG, FFPROBE         binaries (default ffmpeg, ffprobe on PATH)
@@ -1339,7 +1339,8 @@ export async function processFile(
   const { config } = ctx;
   const timeoutMs = config.ffmpegTimeoutMinutes * 60_000;
 
-  if (config.exclude.some((part) => media.includes(part)))
+  const mediaLower = media.toLowerCase();
+  if (config.exclude.some((part) => mediaLower.includes(part.toLowerCase())))
     return skip("excluded");
   const container = containerFor(media);
   if (!container) return skip("unsupported-container");
