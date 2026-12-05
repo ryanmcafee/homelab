@@ -921,11 +921,11 @@ spec:
                     PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
                   resources:
                     limits:
-                      cpu: 1000m
-                      memory: 960Mi
+                      cpu: 2000m
+                      memory: 2Gi
                     requests:
                       cpu: 75m
-                      memory: 640Mi
+                      memory: 768Mi
               initContainers:
                 install-bun:
                   command:
@@ -1105,7 +1105,7 @@ spec:
                     PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
                   resources:
                     limits:
-                      cpu: 1000m
+                      cpu: 2000m
                       memory: 2560Mi
                     requests:
                       cpu: 75m
