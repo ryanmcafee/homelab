@@ -1,8 +1,8 @@
 {
   "chart": "argo-cd",
-  "version": "10.20.0",
+  "version": "10.20.4",
   "images": [
     "docker.io/library/redis:8.6.4-alpine",
-    "quay.io/argoproj/argocd:v3.6.3"
+    "quay.io/argoproj/argocd:v3.6.4"
   ]
 }
