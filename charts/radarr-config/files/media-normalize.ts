@@ -2046,7 +2046,7 @@ async function enqueue(
     const child = spawn(process.execPath, [import.meta.path, "--drain"], {
       detached: true,
       stdio: ["ignore", out, out],
-      env: process.env,
+      env: childEnv(process.env),
     });
     child.unref();
   } finally {
@@ -2054,6 +2054,19 @@ async function enqueue(
   }
   for (const { path, app } of entries) log("info", "queued", { path, app });
   return 0;
+}
+
+/** The environment for the detached drainer: the hook variables removed, so
+ * it can never take itself for another Sonarr, Radarr or NZBGet hook call. */
+export function childEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  const hookPrefixes = [...ARR_APPS.map((app) => `${app}_`), "NZBPP_"];
+  return Object.fromEntries(
+    Object.entries(env).filter(
+      ([key]) => !hookPrefixes.some((prefix) => key.startsWith(prefix)),
+    ),
+  );
 }
 
 const alive = (pid: number) => {
@@ -2158,6 +2171,9 @@ export async function main(
   }
   const log = makeLogger(config.logFormat);
   try {
+    // Before hookTarget: the drainer must never re-queue itself, even if it
+    // inherited a hook environment.
+    if (config.drain) return await drain(config, log, http);
     const target = hookTarget(env);
     if (target?.kind === "test") return 0;
     if (target?.kind === "ignored") {
@@ -2179,7 +2195,6 @@ export async function main(
       return await enqueue(entries, config, log);
     }
     if (config.bundleDir) return await bundleFfmpeg(config.bundleDir, log);
-    if (config.drain) return await drain(config, log, http);
     if (config.paths.length === 0)
       throw new Error("no PATH given (see --help)");
     return await backfill(config, log, http);
