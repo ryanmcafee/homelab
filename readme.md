@@ -11,7 +11,7 @@
 [![Kubernetes](https://img.shields.io/badge/Kubernetes-v1.37.3-326CE5?logo=kubernetes&logoColor=white)](https://kubernetes.io/)
 [![ArgoCD](https://img.shields.io/badge/ArgoCD-v3.6.4-EF7B4D?logo=argo&logoColor=white)](https://argoproj.github.io/cd/)
 [![Cilium](https://img.shields.io/badge/Cilium-1.20.5-F8C517?logo=cilium&logoColor=white)](https://cilium.io/)
-[![Terraform](https://img.shields.io/badge/Terraform-1.17.2-7B42BC?logo=terraform&logoColor=white)](https://developer.hashicorp.com/terraform)
+[![Terraform](https://img.shields.io/badge/Terraform-1.17.3-7B42BC?logo=terraform&logoColor=white)](https://developer.hashicorp.com/terraform)
 [![Helm](https://img.shields.io/badge/Helm-4.3.2-0F1689?logo=helm&logoColor=white)](https://helm.sh/)
 <!-- docs-check:end badges -->
 [![Verify](https://github.com/ryanmcafee/homelab/actions/workflows/verify.yml/badge.svg)](https://github.com/ryanmcafee/homelab/actions/workflows/verify.yml)
