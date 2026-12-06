@@ -13,6 +13,10 @@ Each entry should include:
 
 ## Recent Work
 
+### 2026-12-04 - KubeJobFailed paperclip-agent-policy: retry slow GETs instead of failing the run
+- **Status**: PR pending (branch `triage/kubejobfailed-d1e655a8`); before merge confirm a failed agent-policy Job log shows `The operation timed out`, after merge confirm agent-policy Jobs stop failing and the alert clears once the old Job ages out (ttl 3600 s)
+- **Description**: ~16 of ~140 runs failed on 2026-12-04 (~11%, not the ~1% transient noted 2026-09-30): Paperclip p99 hit 8-9.5 s and the script aborted each request at 10 s with no retry. Timeout now 30 s (`agentPolicy.requestTimeoutMs`), GETs retried twice on timeout/network/502-504 (`agentPolicy.requestRetries`), PATCH not retried, `activeDeadlineSeconds` 120 -> 240. Server-side latency (heartbeat_runs load, bugs.md 2026-11-27) is a separate follow-up.
+
 ### 2026-09-28 - Paperclip CPU limit 2 -> 4 cores for concurrent agent runs
 - **Status**: PR open from branch `triage/cputhrottlinghigh-dd84a884` (alert triage); paperclip-0 restarts once on sync, so merge when no agent runs are active
 - **Description**: `CPUThrottlingHigh` on paperclip-0 (74.55% throttled at ~1.94/2 cores) because agent CLIs run as child processes and CPU tracks runs in flight; homelab limit raised to 4, request stays 500m. Details in `bugs.md` (2026-09-28)
@@ -31,7 +35,7 @@ Each entry should include:
 
 ### 2026-09-30 - KubeJobFailed paperclip-bootstrap: stop rendering spec.auth.adminUser in homelab
 - **Status**: PR pending (branch `triage/kubejobfailed-a4e08b4c`); after merge confirm no new `paperclip-bootstrap` pods and remove the leftover failed Job if the operator keeps it
-- **Description**: New `admin.bootstrap` toggle in `charts/paperclip`; homelab sets it false so operator 0.19.1 stops re-creating the failing admin-seed Job every ~70 minutes, Kind keeps it true. The concurrent `paperclip-agent-policy-29846565` failure was a transient (~1% of runs) and needs no change. bugs.md 2026-09-30
+- **Description**: New `admin.bootstrap` toggle in `charts/paperclip`; homelab sets it false so operator 0.19.1 stops re-creating the failing admin-seed Job every ~70 minutes, Kind keeps it true. The concurrent `paperclip-agent-policy-29846565` failure was then judged a transient (~1% of runs); by 2026-12-04 the rate reached ~11% under server latency and the job now retries slow GETs (see 2026-12-04 entry). bugs.md 2026-09-30
 
 ### 2026-09-30 - MCAA-852: Kind Redis image pull diagnosis and source repair
 - **Status**: PR #536 ready, rebased onto `main` for MCAA-970; new-head checks pending
