@@ -292,7 +292,7 @@ charts:
   codesearch: "1.7.2"
   # 24.1.0 is the last bazarr chart before kubeVersion >=1.33; the cluster runs 1.32 (talos-upgrade.md).
   # renovate: datasource=docker depName=oci.trueforge.org/truecharts/bazarr
-  bazarr: "24.1.0"
+  bazarr: "27.0.0"
 images:
   homelab-cmp: "0.1.63"
   # Alert triage agent image (Dockerfile.triage-agent, .github/workflows/triage-agent-image.yml);
