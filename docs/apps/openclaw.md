@@ -280,6 +280,24 @@ Remove both once an upstream chart ships its own metrics-auth role: confirm it i
 projection under `internal/verify/testdata/openclaw/` in the upgrade PR, then drop the template block
 and the check together.
 
+#### Instance metrics and the NetworkPolicy
+
+The instance target (`openclaw/openclaw`) sits behind the operator's default-deny NetworkPolicy
+(`security.networkPolicy.enabled`). That policy has its own rule for the metrics port, set by
+`spec.networking.metricsIngress`; unset, `from` defaults to `SameNamespace`, so only pods in
+`openclaw` may scrape. Prometheus runs in `monitoring`, so every scrape timed out and `TargetDown`
+fired for `openclaw/openclaw` even after the operator fix above.
+
+`charts/openclaw/templates/instance.yaml` now renders, whenever metrics and the ServiceMonitor are
+both on, `metricsIngress.from: AllowedPeers` with `allowedNamespaces` and `podSelector` from
+`observability.metrics.ingress` (default: namespace `monitoring`, pods
+`app.kubernetes.io/name: prometheus`, the same peer `charts/addons` uses for NATS). Only the metrics
+port changes; gateway and canvas ingress stay same-namespace, so the PostSync smoke Job is
+unaffected. `validateOpenClawMetricsIngress` (`internal/verify/openclaw.go`, check
+`gitops/<env>/openclaw-intent`) fails level 0 when a rendered OpenClawInstance enables the
+NetworkPolicy and a ServiceMonitor without `AllowedPeers` naming the kube-prometheus-stack
+namespace.
+
 ## Backups: not implemented, and why
 
 The operator ships backup and restore Jobs plus a CronJob (`spec.backup`, `spec.restoreFrom`,

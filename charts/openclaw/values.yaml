@@ -114,7 +114,8 @@ route:
 # The operator's NetworkPolicy denies by default and allows DNS plus HTTPS
 # egress (the LLM APIs) and same-namespace ingress (which covers the PostSync
 # smoke Job). The Gateway's namespace has to be named explicitly or the
-# HTTPRoute resolves to a backend nothing may reach.
+# HTTPRoute resolves to a backend nothing may reach. The metrics port has its
+# own ingress rule (observability.metrics.ingress below).
 security:
   networkPolicy:
     enabled: true
@@ -126,6 +127,15 @@ observability:
     enabled: true
     serviceMonitor:
       enabled: false
+    # Who may reach the metrics port through the operator NetworkPolicy
+    # (spec.networking.metricsIngress, AllowedPeers). Rendered only with the
+    # ServiceMonitor on; the operator default (SameNamespace) would drop every
+    # Prometheus scrape from another namespace (TargetDown).
+    ingress:
+      namespace: monitoring
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
   logging:
     level: info
 
