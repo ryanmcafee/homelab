@@ -1204,7 +1204,7 @@ renovate:
   enabled: false
   onePasswordItemPath: vaults/homelab/items/renovate
   chart:
-    version: 47.14.2
+    version: 47.15.0
   config:
     gitAuthor: "Renovate Bot <renovate@homelab.local>"
 
