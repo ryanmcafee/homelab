@@ -33,7 +33,7 @@ sync wave 1 in homelab). Waves inside the chart run from -1 (namespaces, reposit
 | `argo-events-config` | `charts/argo-events-config` | git | — | — | — |
 | `argo-rollouts` | `argo-rollouts` | 2.43.12 | — | argo-rollouts | — |
 | `argo-rollouts-config` | `charts/argo-rollouts-config` | git | — | — | — |
-| `argo-workflows` | `argo-workflows` | 2.0.20 | envoy-internal: workflows | — | — |
+| `argo-workflows` | `argo-workflows` | 2.0.21 | envoy-internal: workflows | — | — |
 | `argo-workflows-dependencies` | `charts/argo-workflows-dependencies` | git | — | — | — |
 | `blackbox-exporter` | `prometheus-blackbox-exporter` | 12.1.0 | — | — | — |
 | `cert-manager` | `cert-manager` | v1.21.3 | — | cert-manager | — |
