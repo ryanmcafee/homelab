@@ -32,6 +32,7 @@ import {
   sidecarLanguage,
   subtitleLanguages,
   buildRemuxArgs,
+  childEnv,
   containerFor,
   type FileResult,
   hookTarget,
@@ -1508,6 +1509,59 @@ test("walkMedia lists video files and skips hidden entries", async () => {
 
 test("main --help prints usage", async () => {
   assertEquals(await main(["--help"], {}), 0);
+});
+
+for (const [app, pathVar, idVar] of [
+  ["radarr", "radarr_moviefile_path", "radarr_movie_id"],
+  ["sonarr", "sonarr_episodefile_path", "sonarr_series_id"],
+]) {
+  test(`main --drain drains even with an inherited ${app} Download hook environment`, async () => {
+    const dir = scratch();
+    const queueDir = join(dir, "queue");
+    mkdirSync(queueDir);
+    const seeded = join(queueDir, "seeded.json");
+    writeFileSync(
+      seeded,
+      JSON.stringify({ path: join(dir, "missing.mkv"), app, id: 1 }),
+    );
+    const code = await main(["--drain"], {
+      [`${app}_eventtype`]: "Download",
+      [pathVar]: join(dir, "hook.mkv"),
+      [idVar]: "1",
+      ARR_APP: app,
+      CONFIG_XML: join(dir, "config.xml"),
+      QUEUE_DIR: queueDir,
+      LOG_FILE: join(dir, "media-normalize.log"),
+    });
+    assertEquals(code, 0);
+    assertEquals(readdirSync(queueDir), []);
+    assertEquals(readdirSync(dir).sort(), ["queue"]);
+  });
+}
+
+test("childEnv strips Sonarr, Radarr and NZBGet hook variables and keeps config", () => {
+  assertEquals(
+    childEnv({
+      radarr_eventtype: "Download",
+      radarr_moviefile_path: "/movies/x.mkv",
+      sonarr_eventtype: "Download",
+      sonarr_episodefile_path: "/tv/x.mkv",
+      NZBPP_DIRECTORY: "/downloads/x",
+      NZBPP_TOTALSTATUS: "SUCCESS",
+      NZBPO_CATEGORIES: "movies",
+      QUEUE_DIR: "/config/queue",
+      ARR_URL: "http://localhost:7878",
+      PLEX_URL: "http://plex:32400",
+      PATH: "/usr/bin",
+    }),
+    {
+      NZBPO_CATEGORIES: "movies",
+      QUEUE_DIR: "/config/queue",
+      ARR_URL: "http://localhost:7878",
+      PLEX_URL: "http://plex:32400",
+      PATH: "/usr/bin",
+    },
+  );
 });
 
 test("the Sonarr, Radarr and NZBGet chart copies are identical", () => {
