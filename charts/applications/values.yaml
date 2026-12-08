@@ -1190,9 +1190,9 @@ litellm:
       name: litellm
       repo: ghcr.io/berriai/litellm/chart
       # renovate: datasource=docker depName=ghcr.io/berriai/litellm/chart/litellm
-      version: "1.111.1"
+      version: "1.113.0"
     # renovate: datasource=docker depName=ghcr.io/berriai/litellm
-    imageTag: "v1.111.1"
+    imageTag: "v1.113.0"
     serviceMonitor:
       enabled: true
     models: []
