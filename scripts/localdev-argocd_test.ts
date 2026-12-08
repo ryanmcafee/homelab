@@ -28,6 +28,8 @@ import {
   argocdErrorMessage,
   branchFromUpstream,
   candidatePorts,
+  CHART_PULL_ATTEMPTS,
+  chartPullArgs,
   chartVersionFromVersions,
   chooseRevision,
   classifyDiffResult,
@@ -39,6 +41,8 @@ import {
   DEFAULT_LOCAL_PORT,
   DEFAULT_MAX_DIFF_BYTES,
   degradedChildHint,
+  type RunResult,
+  retryOnFailure,
   describeArgs,
   describeTargets,
   diagnoseNamespaces,
@@ -603,6 +607,99 @@ test("crdsInstallArgs: the CRD chart installs at the pinned version, before Argo
   assert(args.includes("--wait"));
   // nothing chart-specific: no values file, no --set-file
   assert(!args.includes("-f") && !args.includes("--set-file"));
+});
+
+test("crdsInstallArgs: a pulled archive replaces the chart name and --repo", () => {
+  const args = crdsInstallArgs(
+    "30.0.0",
+    "/tmp/charts/prometheus-operator-crds-30.0.0.tgz",
+  );
+  assertEquals(args[6], "/tmp/charts/prometheus-operator-crds-30.0.0.tgz");
+  assert(!args.includes("--repo"));
+  assert(!args.includes(PROMETHEUS_CRDS_HELM_REPO));
+});
+
+test("chartPullArgs: pulls the pinned chart version into the destination", () => {
+  assertEquals(
+    chartPullArgs(
+      "argo-cd",
+      "https://argoproj.github.io/argo-helm",
+      "10.20.0",
+      "/tmp/c",
+    ),
+    [
+      "helm",
+      "pull",
+      "argo-cd",
+      "--repo",
+      "https://argoproj.github.io/argo-helm",
+      "--version",
+      "10.20.0",
+      "--destination",
+      "/tmp/c",
+    ],
+  );
+});
+
+function scripted(codes: number[]): {
+  attempt: () => Promise<RunResult>;
+  calls: () => number;
+} {
+  let calls = 0;
+  return {
+    attempt: async () => ({
+      stdout: "",
+      stderr: `attempt ${calls}`,
+      code: codes[calls++] ?? 0,
+    }),
+    calls: () => calls,
+  };
+}
+
+test("retryOnFailure: a transient failure is retried with growing waits until it succeeds", async () => {
+  const run = scripted([1, 1, 0]);
+  const waits: number[] = [];
+  const retried: number[] = [];
+  const result = await retryOnFailure(run.attempt, {
+    attempts: CHART_PULL_ATTEMPTS,
+    backoffMs: 10,
+    wait: async (ms) => {
+      waits.push(ms);
+    },
+    onRetry: (failed) => retried.push(failed),
+  });
+  assertEquals(result.code, 0);
+  assertEquals(run.calls(), 3);
+  assertEquals(waits, [10, 20]);
+  assertEquals(retried, [1, 2]);
+});
+
+test("retryOnFailure: stops after the last attempt and returns its failure", async () => {
+  const run = scripted([1, 1, 1, 0]);
+  const result = await retryOnFailure(run.attempt, {
+    attempts: 3,
+    backoffMs: 0,
+    wait: async () => {},
+    onRetry: () => {},
+  });
+  assertEquals(result.code, 1);
+  assertEquals(result.stderr, "attempt 2");
+  assertEquals(run.calls(), 3);
+});
+
+test("retryOnFailure: a first-time success runs once and never waits", async () => {
+  const run = scripted([0]);
+  let waited = false;
+  await retryOnFailure(run.attempt, {
+    attempts: 3,
+    backoffMs: 10,
+    wait: async () => {
+      waited = true;
+    },
+    onRetry: () => {},
+  });
+  assertEquals(run.calls(), 1);
+  assert(!waited);
 });
 
 test("chartVersionFromVersions: reads charts.<key> and names the missing key", () => {
