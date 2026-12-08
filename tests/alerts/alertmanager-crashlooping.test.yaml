@@ -1,0 +1,111 @@
+# promtool unit tests for AlertmanagerClusterCrashlooping in the
+# homelab-control-plane group of charts/addons/templates/kube-prometheus-stack.yaml
+# (docs/runbooks/alerting.md).
+#
+# `task test:alerts` renders the addons chart, extracts every group of
+# additionalPrometheusRulesMap into rules.yaml in a temp directory, copies this
+# file next to it and runs `promtool test rules`, so the expressions under test
+# are the ones that deploy - the test cannot drift from the chart.
+#
+# The chart's rule counts changes(process_start_time_seconds[10m]) > 4. That
+# metric is derived from the kernel boot time (/proc/stat btime), which drifts
+# by about 1 s on the Talos kernel, so the reported start time flips between two
+# adjacent values and reads as five restarts in ten minutes with none behind
+# it. The homelab copy counts restarts from kube-state-metrics instead, which
+# moves only when the kubelet restarts the container.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # 1. The false page of 2026-12-05: the start time flips by 1 s every minute
+  #    (the chart's rule saw ten changes in 10m) and the container never
+  #    restarted. The homelab copy stays silent.
+  - interval: 1m
+    name: start-time jitter without restarts does not page
+    input_series:
+      - series: 'process_start_time_seconds{job="kube-prometheus-stack-alertmanager",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-0",container="alertmanager"}'
+        values: '1000 1001 1000 1001 1000 1001 1000 1001 1000 1001 1000 1001 1000 1001 1000 1001 1000 1001 1000 1001 1000'
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-0",container="alertmanager"}'
+        values: '0+0x20'
+      - series: 'kube_pod_container_info{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-0",container="alertmanager"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AlertmanagerClusterCrashlooping
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AlertmanagerClusterCrashlooping
+        exp_alerts: []
+
+  # 2. A real crashloop of the only replica: one restart a minute. More than
+  #    four restarts in 10m from about 5m on, firing after the 5m `for`.
+  - interval: 1m
+    name: a crashlooping single replica pages critical
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-0",container="alertmanager"}'
+        values: '0+1x20'
+      - series: 'kube_pod_container_info{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-0",container="alertmanager"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AlertmanagerClusterCrashlooping
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: monitoring
+              service: kube-prometheus-stack-alertmanager
+            exp_annotations:
+              summary: 'Half or more of the Alertmanager instances within the same cluster are crashlooping.'
+              description: '100% of Alertmanager instances have restarted at least 5 times in the last 10m.'
+              runbook_url: 'https://runbooks.prometheus-operator.dev/runbooks/alertmanager/alertmanagerclustercrashlooping'
+
+  # 3. Two replicas, one crashlooping: 50 % meets the chart's >= 0.5 ratio.
+  - interval: 1m
+    name: half of two replicas crashlooping pages
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-0",container="alertmanager"}'
+        values: '0+1x20'
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-1",container="alertmanager"}'
+        values: '0+0x20'
+      - series: 'kube_pod_container_info{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-0",container="alertmanager"}'
+        values: '1+0x20'
+      - series: 'kube_pod_container_info{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-1",container="alertmanager"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AlertmanagerClusterCrashlooping
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: monitoring
+              service: kube-prometheus-stack-alertmanager
+            exp_annotations:
+              summary: 'Half or more of the Alertmanager instances within the same cluster are crashlooping.'
+              description: '50% of Alertmanager instances have restarted at least 5 times in the last 10m.'
+              runbook_url: 'https://runbooks.prometheus-operator.dev/runbooks/alertmanager/alertmanagerclustercrashlooping'
+
+  # 4. Three replicas, one crashlooping: 33 % is under the ratio, and the
+  #    config-reloader sidecar restarting does not count as Alertmanager.
+  - interval: 1m
+    name: one of three replicas crashlooping does not page
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-0",container="alertmanager"}'
+        values: '0+1x20'
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-1",container="alertmanager"}'
+        values: '0+0x20'
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-1",container="config-reloader"}'
+        values: '0+1x20'
+      - series: 'kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-2",container="alertmanager"}'
+        values: '0+0x20'
+      - series: 'kube_pod_container_info{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-0",container="alertmanager"}'
+        values: '1+0x20'
+      - series: 'kube_pod_container_info{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-1",container="alertmanager"}'
+        values: '1+0x20'
+      - series: 'kube_pod_container_info{job="kube-state-metrics",namespace="monitoring",pod="alertmanager-kube-prometheus-stack-alertmanager-2",container="alertmanager"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AlertmanagerClusterCrashlooping
+        exp_alerts: []

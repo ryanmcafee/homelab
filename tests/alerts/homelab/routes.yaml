@@ -26,3 +26,6 @@
 - name: the triage agent's own absence alert pages a human, not the triage agent
   labels: {alertname: PlatformServiceMetricsAbsent, severity: critical, service: triage-agent, environment: prod}
   receivers: [pushover-critical]
+- name: the homelab AlertmanagerClusterCrashlooping copy is triaged and paged like the chart's
+  labels: {alertname: AlertmanagerClusterCrashlooping, severity: critical, namespace: monitoring, service: kube-prometheus-stack-alertmanager}
+  receivers: [triage-agent, pushover-critical]
