@@ -315,7 +315,7 @@ images:
   # renovate: datasource=docker depName=versity/versitygw
   versitygw: "v1.11.0"
   # renovate: datasource=docker depName=ghcr.io/paperclipai/paperclip
-  paperclip: "2026.1202.0"
+  paperclip: "2026.1207.0"
   # OpenClaw agent image (charts/openclaw). The CRD rejects an Instance without a tag
   # or digest, and the registry publishes release tags without the leading "v".
   # renovate: datasource=docker depName=ghcr.io/openclaw/openclaw

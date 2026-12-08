@@ -1275,7 +1275,7 @@ paperclip:
   instance:
     image:
       repository: ghcr.io/paperclipai/paperclip
-      tag: "2026.1202.0"
+      tag: "2026.1207.0"
     # psql for the PostSync heartbeat_runs index Job; same pin as the database.
     dbIndexes:
       image: "ghcr.io/cloudnative-pg/postgresql:18.6"
