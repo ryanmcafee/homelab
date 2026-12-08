@@ -161,17 +161,24 @@ releasePolicy:
       cpu: 200m
       memory: 128Mi
 
-# Hourly at minute 11, caps every movie tagged tag at maxMovieGB
-# (files/arr-size-policy.ts, docs/runbooks/radarr-size-policy.md): a custom
-# format rejecting larger releases scored only in profile.name (cloned from
-# profile.base when missing), tagged movies moved onto it and their larger
-# queued downloads blocklisted. App, URL, API key source, config claim, user
-# and image come from importSweep.
+# Hourly at minute 11 (files/arr-size-policy.ts,
+# docs/runbooks/radarr-size-policy.md): caps every quality definition at
+# maxMbPerMinute, and every movie tagged tag at maxMovieGB through a custom
+# format scored only in profile.name (cloned from profile.base when missing).
+# Queued downloads above either cap are blocklisted. App, URL, API key source,
+# config claim, user and image come from importSweep.
 sizePolicy:
   enabled: true
   schedule: "11 * * * *"
   # Report the changes and write nothing.
   dryRun: false
+  # MB per minute of runtime by resolution; a quality takes the cap of the
+  # largest resolution at or below its own (below 1080p: the 1080p cap).
+  maxMbPerMinute:
+    # About 40 GB for a two-hour movie.
+    "2160": 340
+    # 15 GB for a two-hour movie.
+    "1080": 128
   tag: christmas
   # Radarr's GB (1024^3 bytes).
   maxMovieGB: 10
