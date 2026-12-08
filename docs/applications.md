@@ -43,7 +43,7 @@ sync wave 1 in homelab). Waves inside the chart run from -1 (namespaces, reposit
 | `cilium-config` | `charts/cilium-config` | git | envoy-internal: hubble | — | — |
 | `clickhouse` | `charts/clickhouse` | git | — | — | smoke-clickhouse |
 | `clickhouse-dependencies` | `charts/clickhouse-dependencies` | git | — | — | — |
-| `clickhouse-operator` | `altinity-clickhouse-operator` | 0.27.4 | — | — | — |
+| `clickhouse-operator` | `altinity-clickhouse-operator` | 0.28.0 | — | — | — |
 | `cloudnative-pg` | `cloudnative-pg` | 0.29.2 | — | cloudnative-pg | — |
 | `cnpg-barman-cloud` | `plugin-barman-cloud` | 0.9.0 | — | — | — |
 | `codesearch` | `codesearch` | 1.7.2 | — | — | smoke-codesearch |
