@@ -6207,19 +6207,22 @@ data:
     /**
      * arr-size-policy.ts
      *
-     * Caps the size of every Radarr movie carrying one tag
-     * (docs/runbooks/radarr-size-policy.md). Runs from a ConfigMap in the stock
-     * oven/bun image next to arr-import-sweep.ts, whose API client it reuses.
+     * Caps the size of every Radarr movie, and harder of every movie carrying one
+     * tag (docs/runbooks/radarr-size-policy.md). Runs from a ConfigMap in the
+     * stock oven/bun image next to arr-import-sweep.ts, whose API client it reuses.
      *
-     * 1. Ensures a custom format OVERSIZE_FORMAT_NAME matching releases larger
+     * 1. Caps every quality definition at the MAX_MB_PER_MINUTE of its resolution
+     *    (Radarr multiplies it by the movie runtime): the global cap.
+     * 2. Ensures a custom format OVERSIZE_FORMAT_NAME matching releases larger
      *    than MAX_MOVIE_GB.
-     * 2. Ensures a quality profile PROFILE_NAME, cloned from BASE_PROFILE when
+     * 3. Ensures a quality profile PROFILE_NAME, cloned from BASE_PROFILE when
      *    missing, that scores the format OVERSIZE_FORMAT_SCORE; no other profile
      *    is scored.
-     * 3. Moves every movie tagged TAG onto that profile.
-     * 4. Removes and blocklists queued downloads of tagged movies larger than the
-     *    cap; Radarr then searches again under the new profile.
-     * 5. Warns about tagged movie files larger than the cap (never deletes them).
+     * 4. Moves every movie tagged TAG onto that profile.
+     * 5. Removes and blocklists queued downloads larger than the global cap, or
+     *    than MAX_MOVIE_GB for tagged movies; Radarr then searches again.
+     * 6. Warns about tagged movie files larger than MAX_MOVIE_GB and counts movie
+     *    files larger than the global cap (never deletes them).
      *
      * Idempotent: a compliant app gets no write. --dry-run reports and writes nothing.
      *
@@ -6228,6 +6231,9 @@ data:
      *   ARR_API_KEY            API key; else read from CONFIG_XML (<ApiKey>)
      *   CONFIG_XML             default /app-config/config.xml
      *   DRY_RUN                true: report, change nothing (--dry-run)
+     *   MAX_MB_PER_MINUTE      default "2160=340,1080=128": resolution=MB per minute;
+     *                          a quality takes the cap of the largest listed
+     *                          resolution at or below its own, else the smallest
      *   TAG                    default christmas
      *   MAX_MOVIE_GB           default 10 (Radarr's GB: 1024^3 bytes)
      *   PROFILE_NAME           default "Christmas (max <MAX_MOVIE_GB> GB)"
@@ -6239,7 +6245,13 @@ data:
     import { readFileSync } from "node:fs";
     import { Client, log } from "./arr-import-sweep.ts";
     
+    export interface ResolutionCap {
+      resolution: number;
+      mbPerMinute: number;
+    }
+    
     export interface SizePolicy {
+      maxMbPerMinute: ResolutionCap[];
       maxMovieGB: number;
       tag: string;
       profileName: string;
@@ -6255,11 +6267,21 @@ data:
       policy: SizePolicy;
     }
     
+    export interface QualityDefinition {
+      id: number;
+      title: string;
+      resolution: number;
+      minSize: number | null;
+      maxSize: number | null;
+      preferredSize: number | null;
+    }
+    
     export interface QueueRecord {
       id: number;
       movieId: number;
       title: string;
       size: number;
+      reason: string;
     }
     
     export interface MovieFile {
@@ -6270,16 +6292,37 @@ data:
     }
     
     const GIB = 1024 ** 3;
+    const MIB = 1024 ** 2;
+    const UNKNOWN_RUNTIME_MINUTES = 120;
     const SIZE_SPEC = "SizeSpecification";
     const SIZE_SPEC_MAX_GB = 1000;
     
     const HELP = `Usage: bun arr-size-policy.ts [--url URL] [--dry-run]
     
-    Caps Radarr movies tagged TAG at MAX_MOVIE_GB: a custom format rejecting larger
-    releases scored only in a dedicated quality profile (cloned from BASE_PROFILE),
-    every tagged movie moved onto it and larger queued downloads blocklisted.
+    Caps every Radarr movie at MAX_MB_PER_MINUTE of runtime per resolution through
+    the quality definitions, and movies tagged TAG at MAX_MOVIE_GB: a custom format
+    rejecting larger releases scored only in a dedicated quality profile (cloned
+    from BASE_PROFILE), every tagged movie moved onto it. Queued downloads above
+    either cap are blocklisted.
     --dry-run reports the changes and writes nothing. Environment: see the header
     of this file.`;
+    
+    export function parseResolutionCaps(raw: string): ResolutionCap[] {
+      const caps = raw.split(",").map((entry) => {
+        const match = /^\s*(\d+)\s*=\s*([\d.]+)\s*$/.exec(entry);
+        const mbPerMinute = Number(match?.[2]);
+        if (!match || !Number.isFinite(mbPerMinute) || mbPerMinute <= 0) {
+          throw new Error(
+            `MAX_MB_PER_MINUTE entries must be <resolution>=<positive MB per minute>, got "${entry}"`,
+          );
+        }
+        return { resolution: Number(match[1]), mbPerMinute };
+      });
+      if (new Set(caps.map((cap) => cap.resolution)).size !== caps.length) {
+        throw new Error(`MAX_MB_PER_MINUTE lists a resolution twice: "${raw}"`);
+      }
+      return caps.sort((a, b) => b.resolution - a.resolution);
+    }
     
     export function readSizeConfig(
       argv: string[],
@@ -6335,6 +6378,9 @@ data:
         apiKey,
         dryRun,
         policy: {
+          maxMbPerMinute: parseResolutionCaps(
+            env.MAX_MB_PER_MINUTE || "2160=340,1080=128",
+          ),
           maxMovieGB,
           tag: env.TAG || "christmas",
           profileName,
@@ -6360,6 +6406,72 @@ data:
     
     function fieldValue(spec: Record<string, unknown>, name: string): unknown {
       return records(spec.fields).find((field) => field.name === name)?.value;
+    }
+    
+    /** The cap of the largest listed resolution at or below this one, else the smallest listed. */
+    export function mbPerMinuteFor(policy: SizePolicy, resolution: number): number {
+      const caps = policy.maxMbPerMinute;
+      const cap =
+        caps.find((entry) => entry.resolution <= resolution) ?? caps.at(-1);
+      if (!cap) throw new Error("no MAX_MB_PER_MINUTE cap configured");
+      return cap.mbPerMinute;
+    }
+    
+    /** Bytes a movie may take at this resolution; an unknown runtime counts as two hours. */
+    export function globalCapBytes(
+      policy: SizePolicy,
+      resolution: number,
+      runtimeMinutes: number,
+    ): number {
+      const minutes = runtimeMinutes > 0 ? runtimeMinutes : UNKNOWN_RUNTIME_MINUTES;
+      return mbPerMinuteFor(policy, resolution) * MIB * minutes;
+    }
+    
+    const optionalNum = (value: unknown): number | null =>
+      typeof value === "number" ? value : null;
+    
+    function resolutionOf(quality: unknown): number | null {
+      return isRecord(quality) && typeof quality.resolution === "number"
+        ? quality.resolution
+        : null;
+    }
+    
+    export function parseDefinition(
+      raw: Record<string, unknown>,
+    ): QualityDefinition & Record<string, unknown> {
+      return {
+        ...raw,
+        id: num(raw.id, "qualitydefinition.id"),
+        title: String(raw.title ?? ""),
+        resolution: resolutionOf(raw.quality) ?? 0,
+        minSize: optionalNum(raw.minSize),
+        maxSize: optionalNum(raw.maxSize),
+        preferredSize: optionalNum(raw.preferredSize),
+      };
+    }
+    
+    /** The definition with maxSize capped for its resolution and a line per change; throws when minSize exceeds the cap. */
+    export function capDefinition<T extends QualityDefinition>(
+      parsed: T,
+      policy: SizePolicy,
+    ): { definition: Omit<T, "resolution">; changes: string[] } {
+      const { resolution, ...definition } = structuredClone(parsed);
+      const cap = mbPerMinuteFor(policy, resolution);
+      const changes: string[] = [];
+      if (definition.minSize !== null && definition.minSize > cap) {
+        throw new Error(
+          `quality ${definition.title} minimum ${definition.minSize} MB/min exceeds the cap ${cap}`,
+        );
+      }
+      if (definition.maxSize === null || definition.maxSize > cap) {
+        changes.push(`max ${definition.maxSize ?? "unlimited"} -> ${cap} MB/min`);
+        definition.maxSize = cap;
+      }
+      if (definition.preferredSize !== null && definition.preferredSize > cap) {
+        changes.push(`preferred ${definition.preferredSize} -> ${cap} MB/min`);
+        definition.preferredSize = cap;
+      }
+      return { definition, changes };
     }
     
     /** True when the format is exactly the size specification of the policy. */
@@ -6449,23 +6561,65 @@ data:
     
     const capBytes = (policy: SizePolicy): number => policy.maxMovieGB * GIB;
     
+    const gb = (bytes: number): string => `${(bytes / GIB).toFixed(1)} GB`;
+    
+    /**
+     * Queued downloads larger than the global cap of their quality and runtime,
+     * or than MAX_MOVIE_GB for tagged movies. An unknown quality takes the
+     * largest cap.
+     */
     export function oversizedQueue(
       raw: unknown,
-      movieIds: Set<number>,
+      taggedIds: Set<number>,
+      runtimes: Map<number, number>,
       policy: SizePolicy,
     ): QueueRecord[] {
       const list = isRecord(raw) ? records(raw.records) : [];
-      return list
-        .map((record) => ({
-          id: num(record.id, "queue.id"),
-          movieId: typeof record.movieId === "number" ? record.movieId : -1,
-          title: String(record.title ?? ""),
-          size: typeof record.size === "number" ? record.size : 0,
-        }))
-        .filter(
-          (record) =>
-            movieIds.has(record.movieId) && record.size > capBytes(policy),
+      return list.flatMap((record) => {
+        const movieId = typeof record.movieId === "number" ? record.movieId : -1;
+        const size = typeof record.size === "number" ? record.size : 0;
+        const resolution =
+          (isRecord(record.quality)
+            ? resolutionOf(record.quality.quality)
+            : null) ?? Number.MAX_SAFE_INTEGER;
+        const globalCap = globalCapBytes(
+          policy,
+          resolution,
+          runtimes.get(movieId) ?? 0,
         );
+        const reason =
+          taggedIds.has(movieId) && size > capBytes(policy)
+            ? `above the ${policy.tag} cap of ${policy.maxMovieGB} GB`
+            : size > globalCap
+              ? `above the global cap of ${gb(globalCap)}`
+              : null;
+        if (reason === null) return [];
+        return [
+          {
+            id: num(record.id, "queue.id"),
+            movieId,
+            title: String(record.title ?? ""),
+            size,
+            reason,
+          },
+        ];
+      });
+    }
+    
+    /** Number of movie files larger than the global cap of their quality and runtime. */
+    export function countOverGlobalCap(
+      movies: Record<string, unknown>[],
+      policy: SizePolicy,
+    ): number {
+      return movies.filter((movie) => {
+        const file = movie.movieFile;
+        if (!isRecord(file) || typeof file.size !== "number") return false;
+        const resolution =
+          (isRecord(file.quality) ? resolutionOf(file.quality.quality) : null) ??
+          Number.MAX_SAFE_INTEGER;
+        const runtime = typeof movie.runtime === "number" ? movie.runtime : 0;
+        return file.size > globalCapBytes(policy, resolution, runtime);
+      }).length;
     }
     
     export function oversizedFiles(
@@ -6489,14 +6643,43 @@ data:
       });
     }
     
-    const gb = (bytes: number): string => `${(bytes / GIB).toFixed(1)} GB`;
-    
     const message = (error: unknown): string =>
       error instanceof Error ? error.message : String(error);
     
     interface Tally {
       updated: number;
       failed: number;
+    }
+    
+    async function enforceDefinitions(
+      client: Client,
+      config: SizeConfig,
+      tally: Tally,
+    ): Promise<void> {
+      const definitions = records(
+        await client.request("GET", "/qualitydefinition"),
+      ).map(parseDefinition);
+      for (const parsed of definitions) {
+        try {
+          const { definition, changes } = capDefinition(parsed, config.policy);
+          if (changes.length === 0) continue;
+          const summary = `quality ${definition.title}: ${changes.join("; ")}`;
+          if (config.dryRun) {
+            log("INFO", `would update ${summary}`);
+            continue;
+          }
+          await client.request(
+            "PUT",
+            `/qualitydefinition/${definition.id}`,
+            definition,
+          );
+          tally.updated++;
+          log("OK", `updated ${summary}`);
+        } catch (error) {
+          tally.failed++;
+          log("ERROR", message(error));
+        }
+      }
     }
     
     async function ensureFormat(
@@ -6608,7 +6791,7 @@ data:
       tally: Tally,
     ): Promise<void> {
       for (const record of oversized) {
-        const summary = `queued ${record.title} (${gb(record.size)})`;
+        const summary = `queued ${record.title} (${gb(record.size)}, ${record.reason})`;
         if (config.dryRun) {
           log("INFO", `would remove and blocklist ${summary}`);
           continue;
@@ -6629,6 +6812,48 @@ data:
       }
     }
     
+    async function enforceTag(
+      client: Client,
+      config: SizeConfig,
+      movies: Record<string, unknown>[],
+      tally: Tally,
+    ): Promise<Set<number>> {
+      const { policy } = config;
+      const formatId = await ensureFormat(client, config);
+      const profileId = await ensureProfile(client, config, formatId ?? -1, tally);
+      const tag = records(await client.request("GET", "/tag")).find(
+        (entry) => entry.label === policy.tag,
+      );
+      if (!tag) {
+        log(
+          "WARN",
+          `no tag ${policy.tag}: no movie to cap at ${policy.maxMovieGB} GB`,
+        );
+        return new Set();
+      }
+      const tagId = num(tag.id, "tag.id");
+      const tagged = new Set(
+        movies
+          .filter((movie) => hasTag(movie, tagId))
+          .map((movie) => num(movie.id, "movie.id")),
+      );
+      log("INFO", `${tagged.size} movies tagged ${policy.tag}`);
+      await moveMovies(
+        client,
+        config,
+        moviesToMove(movies, tagId, profileId),
+        profileId,
+        tally,
+      );
+      for (const file of oversizedFiles(movies, tagId, policy)) {
+        log(
+          "WARN",
+          `${file.title}: file ${file.relativePath} is ${gb(file.size)}, above ${policy.maxMovieGB} GB; replace it by hand`,
+        );
+      }
+      return tagged;
+    }
+    
     export async function enforce(
       config: SizeConfig,
       fetcher: typeof fetch = fetch,
@@ -6640,45 +6865,37 @@ data:
         fetcher,
       );
       const tally: Tally = { updated: 0, failed: 0 };
-      const formatId = await ensureFormat(client, config);
-      const profileId = await ensureProfile(client, config, formatId ?? -1, tally);
-      const tag = records(await client.request("GET", "/tag")).find(
-        (entry) => entry.label === policy.tag,
+      await enforceDefinitions(client, config, tally);
+      const movies = records(await client.request("GET", "/movie"));
+      let tagged = new Set<number>();
+      try {
+        tagged = await enforceTag(client, config, movies, tally);
+      } catch (error) {
+        tally.failed++;
+        log("ERROR", `${policy.tag} cap: ${message(error)}`);
+      }
+      const runtimes = new Map(
+        movies.map((movie) => [
+          num(movie.id, "movie.id"),
+          typeof movie.runtime === "number" ? movie.runtime : 0,
+        ]),
       );
-      if (!tag) {
-        log("WARN", `no tag ${policy.tag}: no movie to cap`);
-      } else {
-        const tagId = num(tag.id, "tag.id");
-        const movies = records(await client.request("GET", "/movie"));
-        const tagged = new Set(
-          movies
-            .filter((movie) => hasTag(movie, tagId))
-            .map((movie) => num(movie.id, "movie.id")),
+      const queue = await client.request(
+        "GET",
+        "/queue?page=1&pageSize=1000&includeUnknownMovieItems=false",
+      );
+      await enforceQueue(
+        client,
+        config,
+        oversizedQueue(queue, tagged, runtimes, policy),
+        tally,
+      );
+      const overGlobal = countOverGlobalCap(movies, policy);
+      if (overGlobal > 0) {
+        log(
+          "INFO",
+          `${overGlobal} movie files above the global cap, kept; replace them by hand to free space`,
         );
-        log("INFO", `${tagged.size} movies tagged ${policy.tag}`);
-        await moveMovies(
-          client,
-          config,
-          moviesToMove(movies, tagId, profileId),
-          profileId,
-          tally,
-        );
-        const queue = await client.request(
-          "GET",
-          "/queue?page=1&pageSize=1000&includeUnknownMovieItems=false",
-        );
-        await enforceQueue(
-          client,
-          config,
-          oversizedQueue(queue, tagged, policy),
-          tally,
-        );
-        for (const file of oversizedFiles(movies, tagId, policy)) {
-          log(
-            "WARN",
-            `${file.title}: file ${file.relativePath} is ${gb(file.size)}, above ${policy.maxMovieGB} GB; replace it by hand`,
-          );
-        }
       }
       log(
         tally.failed ? "ERROR" : "OK",
@@ -8735,7 +8952,7 @@ spec:
 
 ---
 # Source: radarr-config/templates/size-policy-cronjob.yaml
-# Caps the size of every movie carrying one tag (files/arr-size-policy.ts).
+# Caps the size of every movie, and harder of tagged movies (files/arr-size-policy.ts).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -8761,7 +8978,7 @@ spec:
             app.kubernetes.io/part-of: radarr
             app.kubernetes.io/component: size-policy
           annotations:
-            checksum/script: a9108644ffaea9893c5bfe621d4dbfd5ba699e793ab6f2203497c9d63ccebce4
+            checksum/script: a3d5a9465f665426f41bac85a99e1ae1043546a1c2e8c5abea9e38c3ea1d425a
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
@@ -8794,6 +9011,8 @@ spec:
                   value: /app-config/config.xml
                 - name: DRY_RUN
                   value: "false"
+                - name: MAX_MB_PER_MINUTE
+                  value: "1080=128,2160=340"
                 - name: TAG
                   value: "christmas"
                 - name: MAX_MOVIE_GB

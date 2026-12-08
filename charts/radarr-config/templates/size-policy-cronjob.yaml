@@ -4,6 +4,10 @@
 {{- $policy := $.Files.Get "files/arr-size-policy.ts" }}
 {{- $client := $.Files.Get "files/arr-import-sweep.ts" }}
 {{- $useConfig := not $sweep.apiKeySecret.name }}
+{{- $caps := list }}
+{{- range $resolution, $mbPerMinute := .Values.sizePolicy.maxMbPerMinute }}
+{{- $caps = append $caps (printf "%s=%v" $resolution $mbPerMinute) }}
+{{- end }}
 {{- with .Values.sizePolicy }}
 ---
 apiVersion: v1
@@ -20,7 +24,7 @@ data:
   arr-import-sweep.ts: |-
     {{- $client | nindent 4 }}
 ---
-# Caps the size of every movie carrying one tag (files/arr-size-policy.ts).
+# Caps the size of every movie, and harder of tagged movies (files/arr-size-policy.ts).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -91,6 +95,8 @@ spec:
                 {{- end }}
                 - name: DRY_RUN
                   value: {{ .dryRun | toString | quote }}
+                - name: MAX_MB_PER_MINUTE
+                  value: {{ join "," $caps | quote }}
                 - name: TAG
                   value: {{ .tag | quote }}
                 - name: MAX_MOVIE_GB
