@@ -271,3 +271,33 @@ mediaHooks:
     limits:
       cpu: 200m
       memory: 128Mi
+
+# Replaces movie files above sizePolicy.maxMbPerMinute with Radarr's best
+# smaller release, deleting the original for good (files/arr-size-replace.ts,
+# docs/runbooks/radarr-size-replace.md). Suspended; run it with
+# kubectl -n media create job --from=cronjob/radarr-size-replace <name>.
+# App, URL, API key source, config claim, user and image come from importSweep.
+sizeReplace:
+  enabled: true
+  suspend: true
+  schedule: "0 5 * * *"
+  # Search and report only.
+  dryRun: false
+  # File qualities to replace.
+  qualities:
+    - Remux-2160p
+  # Replacements started per run; 0 is no limit.
+  limit: 0
+  # No new replacement once the Radarr queue holds this many GB (1024^3 bytes).
+  maxQueueGB: 100
+  activeDeadlineSeconds: 21600
+  # Stop starting replacements this long before activeDeadlineSeconds.
+  deadlineMarginSeconds: 900
+  ttlSecondsAfterFinished: 604800
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
