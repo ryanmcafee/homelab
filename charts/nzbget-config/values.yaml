@@ -12,3 +12,52 @@ iscsi:
 mediaNormalize:
   enabled: true
   configMapName: nzbget-media-normalize
+
+# Every 15 minutes (files/nzbget-janitor.ts, docs/runbooks/nzbget-janitor.md):
+# deletes InterDir directories whose NZBID left the queue more than graceHours
+# ago, then resumes a download queue NZBGet paused for low disk space once
+# resumeFreeGB are free; a manual pause is left alone. Logs only, no alerts.
+# The parent Application enables it where the downloads export exists
+# (MEDIA_PROVIDER nfs) and passes the downloads volume, config claim, UID/GID
+# and the bun image tag.
+janitor:
+  enabled: false
+  schedule: "*/15 * * * *"
+  timeZone: ""
+  # Report every decision; delete, resume and write nothing.
+  dryRun: false
+  graceHours: 6
+  # GiB free on InterDir's filesystem before a low-disk pause is resumed; well
+  # above NZBGet's DiskSpace so the queue does not pause again at once.
+  resumeFreeGB: 50
+  url: http://nzbget.media.svc.cluster.local:10057
+  # NZBGet's config claim, mounted read-only for ControlUsername/ControlPassword
+  # in nzbget.conf; it is ReadWriteOnce, so the pod runs on NZBGet's node.
+  configClaim: nzbget-config
+  appPodLabels:
+    app.kubernetes.io/name: nzbget
+    app.kubernetes.io/instance: nzbget
+  # NZBGet's downloads volume, at NZBGet's path; type nfs or emptyDir.
+  downloads:
+    type: emptyDir
+    server: ""
+    path: ""
+    mountPath: /downloads
+  securityContext:
+    runAsUser: 568
+    runAsGroup: 100
+  image:
+    repository: oven/bun
+    # Overridden by the parent Application from configuration/versions.yaml images.bun.
+    tag: "1.4.5-alpine"
+    pullPolicy: IfNotPresent
+  # Deleting a large orphan on NFS can take minutes.
+  activeDeadlineSeconds: 840
+  ttlSecondsAfterFinished: 3600
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi

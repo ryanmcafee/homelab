@@ -826,6 +826,10 @@ nzbget:
     url: http://nzbget.media.svc.cluster.local:10057/
     expect: ["200", "401"]
 
+  # Deletes orphaned intermediate directories and resumes a low-disk pause (charts/nzbget-config); needs the NFS downloads export.
+  janitor:
+    enabled: false
+
 # ============================================================================
 # Tautulli - Plex Monitoring
 # Sync Wave: 13

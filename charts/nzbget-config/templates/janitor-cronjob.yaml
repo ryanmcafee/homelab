@@ -1,0 +1,124 @@
+{{- with .Values.janitor }}
+{{- if .enabled }}
+{{- $script := $.Files.Get "files/nzbget-janitor.ts" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nzbget-janitor
+  namespace: {{ $.Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: nzbget
+    app.kubernetes.io/component: janitor
+data:
+  nzbget-janitor.ts: |-
+    {{- $script | nindent 4 }}
+---
+# Deletes orphaned intermediate directories and resumes a low-disk pause (files/nzbget-janitor.ts).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nzbget-janitor
+  namespace: {{ $.Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: nzbget
+    app.kubernetes.io/component: janitor
+spec:
+  schedule: {{ .schedule | quote }}
+  {{- with .timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: {{ .ttlSecondsAfterFinished }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: nzbget
+            app.kubernetes.io/component: janitor
+          annotations:
+            checksum/script: {{ $script | sha256sum }}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ .securityContext.runAsUser }}
+            runAsGroup: {{ .securityContext.runAsGroup }}
+            fsGroup: {{ .securityContext.runAsGroup }}
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          # NZBGet's config claim (ControlUsername/ControlPassword) is ReadWriteOnce: share NZBGet's node.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      {{- toYaml .appPodLabels | nindent 22 }}
+          containers:
+            - name: janitor
+              image: "{{ .image.repository }}:{{ .image.tag }}"
+              imagePullPolicy: {{ .image.pullPolicy }}
+              command: ["bun", "/scripts/nzbget-janitor.ts"]
+              env:
+                - name: NZBGET_URL
+                  value: {{ .url | quote }}
+                - name: NZBGET_CONF
+                  value: /nzbget-config/nzbget.conf
+                - name: DOWNLOADS_PATH
+                  value: {{ .downloads.mountPath | quote }}
+                - name: GRACE_HOURS
+                  value: {{ .graceHours | toString | quote }}
+                - name: RESUME_FREE_GB
+                  value: {{ .resumeFreeGB | toString | quote }}
+                - name: DRY_RUN
+                  value: {{ .dryRun | toString | quote }}
+                - name: BUN_RUNTIME_TRANSPILER_CACHE_PATH
+                  value: "0"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+                - name: nzbget-config
+                  mountPath: /nzbget-config
+                  readOnly: true
+                - name: downloads
+                  mountPath: {{ .downloads.mountPath | quote }}
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                {{- toYaml .resources | nindent 16 }}
+          volumes:
+            - name: script
+              configMap:
+                name: nzbget-janitor
+            - name: nzbget-config
+              persistentVolumeClaim:
+                claimName: {{ .configClaim | quote }}
+                readOnly: true
+            - name: downloads
+              {{- if eq (.downloads.type | default "emptyDir") "nfs" }}
+              nfs:
+                server: {{ required "janitor.downloads.server is required for type nfs" .downloads.server | quote }}
+                path: {{ required "janitor.downloads.path is required for type nfs" .downloads.path | quote }}
+              {{- else }}
+              emptyDir: {}
+              {{- end }}
+            - name: tmp
+              emptyDir:
+                sizeLimit: 16Mi
+{{- end }}
+{{- end }}

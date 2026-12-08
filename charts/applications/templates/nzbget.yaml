@@ -24,6 +24,23 @@ spec:
       valuesObject:
         iscsi:
           portal: {{ .Values.global.iscsi.portal | quote }}
+        # The janitor runs as NZBGet's user with NZBGet's downloads volume and config claim.
+        {{- $downloads := default (dict) .Values.nzbget.persistence.downloads }}
+        {{- $config := default (dict) .Values.nzbget.persistence.config }}
+        {{- $container := dig "container" (dict) (default (dict) .Values.nzbget.securityContext) }}
+        janitor:
+          enabled: {{ dig "janitor" "enabled" false .Values.nzbget }}
+          downloads:
+            type: {{ $downloads.type | default "emptyDir" | quote }}
+            server: {{ $downloads.server | default "" | quote }}
+            path: {{ $downloads.path | default "" | quote }}
+            mountPath: {{ $downloads.mountPath | default "/downloads" | quote }}
+          configClaim: {{ $config.existingClaim | default "nzbget-config" | quote }}
+          securityContext:
+            runAsUser: {{ $container.runAsUser | default 568 }}
+            runAsGroup: {{ $container.runAsGroup | default 100 }}
+          image:
+            tag: {{ .Values.global.images.bun | quote }}
   destination:
     server: https://kubernetes.default.svc
     namespace: {{ .Values.nzbget.namespace }}

@@ -2409,6 +2409,20 @@ spec:
       valuesObject:
         iscsi:
           portal: "127.0.0.1:3260"
+        # The janitor runs as NZBGet's user with NZBGet's downloads volume and config claim.
+        janitor:
+          enabled: false
+          downloads:
+            type: "emptyDir"
+            server: "truenas.example.com"
+            path: "/mnt/storage/downloads"
+            mountPath: "/downloads"
+          configClaim: "nzbget-config"
+          securityContext:
+            runAsUser: 568
+            runAsGroup: 100
+          image:
+            tag: "1.4.5-alpine"
   destination:
     server: https://kubernetes.default.svc
     namespace: media
