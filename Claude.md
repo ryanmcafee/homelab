@@ -286,7 +286,7 @@ charts:
   altinity-clickhouse-operator: "0.28.0"
   # Componentized LiteLLM chart (gateway, backend, ui, migrations Job), OCI-only (issue #424).
   # renovate: datasource=docker depName=ghcr.io/berriai/litellm/chart/litellm
-  litellm: "1.111.1"
+  litellm: "1.113.0"
   # Cluster-wide codesearch (docs/apps/codesearch.md); the chart's image tag is the same version.
   # renovate: datasource=helm depName=codesearch registryUrl=https://ryanmcafee.github.io/codesearch
   codesearch: "1.7.2"
@@ -336,7 +336,7 @@ images:
   # The one image every LiteLLM container runs (gateway, backend, ui, migrations): it has to
   # move with charts.litellm above, whose appVersion is exactly this value.
   # renovate: datasource=docker depName=ghcr.io/berriai/litellm
-  litellm: "1.111.1"
+  litellm: "v1.113.0"
   # Grafana plugin, installed by the kube-prometheus-stack Grafana at startup.
   # renovate: datasource=github-releases depName=grafana/clickhouse-datasource
   grafana-clickhouse-datasource: "v4.24.0"
