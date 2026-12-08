@@ -1018,7 +1018,7 @@ spec:
           - keep: 14
             name: codesearch-backups
           bucket: argo-workflows-logs
-          image: versity/versitygw:v1.11.0
+          image: versity/versitygw:v1.12.0
           name: argo-workflows-logs
           onePassword:
             itemPath: vaults/homelab/items/argo-workflows-artifacts

@@ -313,7 +313,7 @@ images:
   # renovate: datasource=docker depName=kindest/node
   kind-node: "v1.37.0"
   # renovate: datasource=docker depName=versity/versitygw
-  versitygw: "v1.11.0"
+  versitygw: "v1.12.0"
   # renovate: datasource=docker depName=ghcr.io/paperclipai/paperclip
   paperclip: "2026.1202.0"
   # OpenClaw agent image (charts/openclaw). The CRD rejects an Instance without a tag
