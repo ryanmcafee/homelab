@@ -204,7 +204,10 @@ function fieldValue(spec: Record<string, unknown>, name: string): unknown {
 }
 
 /** The cap of the largest listed resolution at or below this one, else the smallest listed. */
-export function mbPerMinuteFor(policy: SizePolicy, resolution: number): number {
+export function mbPerMinuteFor(
+  policy: Pick<SizePolicy, "maxMbPerMinute">,
+  resolution: number,
+): number {
   const caps = policy.maxMbPerMinute;
   const cap =
     caps.find((entry) => entry.resolution <= resolution) ?? caps.at(-1);
@@ -214,7 +217,7 @@ export function mbPerMinuteFor(policy: SizePolicy, resolution: number): number {
 
 /** Bytes a movie may take at this resolution; an unknown runtime counts as two hours. */
 export function globalCapBytes(
-  policy: SizePolicy,
+  policy: Pick<SizePolicy, "maxMbPerMinute">,
   resolution: number,
   runtimeMinutes: number,
 ): number {
