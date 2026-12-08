@@ -31,6 +31,12 @@ the app left in `/downloads/completed/tv` or `/downloads/completed/movies`. Scri
    category folder, through a read-write mount of the app's downloads volume. The log notes when
    the language was inferred from the series' original language rather than tagged in the name.
 
+Grab history (the score signal and the blocklist lookup) is read newest first, 200 records per
+request, up to `HISTORY_RECORDS` (2000), stopping once a page reaches 14 days before the oldest
+entry's modification time. Sonarr computes custom formats for every history record, so a single
+2000-record request takes about a minute on a busy instance and outlasts the 60-second request
+timeout.
+
 Upgrades and every other app rejection stay the app's decision. API calls retry connection errors,
 429 and 5xx five times over about two minutes; a command whose POST or poll was lost is looked up
 in the app's commands (or its files are checked) before it is ever sent again. The API key is

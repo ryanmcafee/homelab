@@ -24,6 +24,7 @@ import {
   Client,
   canonicalName,
   findSameCommand,
+  HISTORY_PAGE_SIZE,
   HttpError,
   languageVerdict,
   safeRemove,
@@ -41,6 +42,7 @@ import {
   parseProfiles,
   pickBest,
   readConfig,
+  readHistory,
   scoreCandidates,
   targetEpisodes,
   titleSimilarity,
@@ -709,6 +711,79 @@ test("Client gives up after the last attempt and once means one attempt", async 
     );
   } catch {}
   assertEquals(once.calls(), 1);
+});
+
+function historyServer(total: number, newest: number, stepMs: number) {
+  const calls: string[] = [];
+  const routes: Record<string, Route> = {
+    "GET /api/v3/history": (url) => {
+      const page = Number(url.searchParams.get("page"));
+      const size = Number(url.searchParams.get("pageSize"));
+      const first = (page - 1) * size;
+      const count = Math.max(0, Math.min(size, total - first));
+      return {
+        records: Array.from({ length: count }, (_, i) => ({
+          id: first + i + 1,
+          date: new Date(newest - (first + i) * stepMs).toISOString(),
+        })),
+      };
+    },
+  };
+  const client = new Client(
+    "http://app/api/v3",
+    {},
+    fakeFetch(routes, calls),
+    noSleep,
+  );
+  return { client, calls };
+}
+
+test("readHistory reads small pages up to the record limit", async () => {
+  const { client, calls } = historyServer(1000, Date.now(), 60_000);
+  const history = await readHistory(client, 450);
+  assertEquals(history.records.length, 450);
+  assertEquals(calls.length, Math.ceil(450 / HISTORY_PAGE_SIZE));
+  assert(
+    calls.every((call) => call.includes(`pageSize=${HISTORY_PAGE_SIZE}&`)),
+  );
+  assert(calls.every((call) => call.includes("eventType=1")));
+});
+
+test("readHistory stops at the end of the history", async () => {
+  const { client, calls } = historyServer(
+    HISTORY_PAGE_SIZE + 5,
+    Date.now(),
+    60_000,
+  );
+  const history = await readHistory(client, 2000);
+  assertEquals(history.records.length, HISTORY_PAGE_SIZE + 5);
+  assertEquals(calls.length, 2);
+});
+
+test("readHistory stops after the page that reaches notBefore", async () => {
+  const hour = 3_600_000;
+  const newest = Date.parse("2026-12-08T00:00:00Z");
+  const { client, calls } = historyServer(5000, newest, hour);
+  const history = await readHistory(client, 2000, newest - 250 * hour);
+  assertEquals(calls.length, 2);
+  assertEquals(history.records.length, 2 * HISTORY_PAGE_SIZE);
+});
+
+test("readHistory never stops early on records without a date", async () => {
+  const calls: string[] = [];
+  const routes: Record<string, Route> = {
+    "GET /api/v3/history": () => ({
+      records: Array.from({ length: HISTORY_PAGE_SIZE }, (_, i) => ({ id: i })),
+    }),
+  };
+  const client = new Client(
+    "http://app/api/v3",
+    {},
+    fakeFetch(routes, calls),
+    noSleep,
+  );
+  await readHistory(client, 3 * HISTORY_PAGE_SIZE, Date.now());
+  assertEquals(calls.length, 3);
 });
 
 test("findSameCommand finds the command already acting on the same files", () => {
