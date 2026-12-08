@@ -38,7 +38,8 @@
  *   POLL_SECONDS       command polling interval (default 2)
  *   MIN_SCORE          default 60
  *   MIN_MARGIN         default 20
- *   HISTORY_RECORDS    newest grab history records read (default 2000)
+ *   HISTORY_RECORDS    newest grab history records read (default 2000), 200 per request, stopping
+ *                      at grabs older than the oldest entry minus 14 days
  *   REMOVE_NON_ENGLISH true: blocklist and delete non-English releases (--remove-non-english)
  *   RETRY_ATTEMPTS     attempts per API call (default 5)
  *   RETRY_DELAY_SECONDS first backoff, doubled per attempt (default 8: 8+16+32+64 s)
@@ -860,6 +861,32 @@ export function parseHistoryRecords(app: App, raw: unknown): HistoryRecord[] {
   });
 }
 
+export const HISTORY_PAGE_SIZE = 200;
+const GRAB_LEAD_DAYS = 14;
+
+/** Newest grabs in small pages, up to limit or until a page reaches past notBefore. */
+export async function readHistory(
+  arr: Client,
+  limit: number,
+  notBefore = Number.NEGATIVE_INFINITY,
+): Promise<{ records: unknown[] }> {
+  const records: unknown[] = [];
+  for (let page = 1; records.length < limit; page++) {
+    const batch = asArray(
+      asRecord(
+        await arr.request(
+          "GET",
+          `/history?eventType=1&page=${page}&pageSize=${HISTORY_PAGE_SIZE}&sortKey=date&sortDirection=descending`,
+        ),
+      ).records,
+    );
+    records.push(...batch);
+    const oldest = Date.parse(str(asRecord(batch.at(-1)).date));
+    if (batch.length < HISTORY_PAGE_SIZE || oldest < notBefore) break;
+  }
+  return { records: records.slice(0, limit) };
+}
+
 export function parseQueue(raw: unknown): QueueItem[] {
   return asArray(asRecord(raw).records).map((entry) => {
     const item = asRecord(entry);
@@ -968,7 +995,9 @@ class Sweep {
     }
   }
 
-  private async entries(): Promise<{ name: string; path: string }[]> {
+  private async entries(): Promise<
+    { name: string; path: string; modified: number }[]
+  > {
     const listing = asRecord(
       await this.arr.request(
         "GET",
@@ -980,6 +1009,7 @@ class Sweep {
       .map((entry) => ({
         name: str(entry.name),
         path: str(entry.path).replace(/\/+$/, ""),
+        modified: Date.parse(str(entry.lastModified)),
       }))
       .filter((entry) => entry.name && !entry.name.startsWith("."))
       .filter((entry) => entry.name.includes(this.config.only));
@@ -1117,7 +1147,7 @@ class Sweep {
     return episodes;
   }
 
-  private async load(): Promise<void> {
+  private async load(entries: { modified: number }[]): Promise<void> {
     const sonarr = this.config.app === "sonarr";
     this.library = parseLibrary(
       await this.arr.request("GET", sonarr ? "/series" : "/movie"),
@@ -1125,9 +1155,11 @@ class Sweep {
     this.profiles = parseProfiles(
       await this.arr.request("GET", "/qualityprofile"),
     );
-    const history = await this.arr.request(
-      "GET",
-      `/history?eventType=1&pageSize=${this.config.historyRecords}&sortKey=date&sortDirection=descending`,
+    const oldestEntry = Math.min(...entries.map((entry) => entry.modified));
+    const history = await readHistory(
+      this.arr,
+      this.config.historyRecords,
+      oldestEntry - GRAB_LEAD_DAYS * 86_400_000,
     );
     this.history = parseHistory(this.config.app, history);
     this.historyRecords = parseHistoryRecords(this.config.app, history);
@@ -1495,7 +1527,7 @@ class Sweep {
       );
     }
     if (entries.length > 0) {
-      await this.load();
+      await this.load(entries);
     }
     const plans: Plan[] = [];
     for (const entry of entries) {
