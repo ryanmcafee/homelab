@@ -3201,7 +3201,7 @@ spec:
           image: oven/bun:1.4.5-alpine
         image:
           repository: ghcr.io/paperclipai/paperclip
-          tag: 2026.1202.0
+          tag: 2026.1207.0
         persistence:
           size: 200Gi
           storageClass: democratic-csi-iscsi
