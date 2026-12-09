@@ -56,6 +56,16 @@ spec:
   networking:
     service:
       type: ClusterIP
+    # Unset, the operator NetworkPolicy admits only same-namespace peers to the
+    # metrics port, and Prometheus scrapes from its own namespace (TargetDown).
+    # Gateway and canvas ingress are unaffected.
+    metricsIngress:
+      from: AllowedPeers
+      allowedNamespaces:
+        - monitoring
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus
   security:
     networkPolicy:
       enabled: true
