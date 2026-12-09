@@ -106,6 +106,9 @@ kind: EnvoyProxy
 metadata:
   name: envoy-external
   namespace: envoy-gateway-system
+  annotations:
+    # A GatewayClass created before its EnvoyProxy can stay Accepted=False.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   logging:
     level:
@@ -210,6 +213,9 @@ kind: EnvoyProxy
 metadata:
   name: envoy-internal
   namespace: envoy-gateway-system
+  annotations:
+    # A GatewayClass created before its EnvoyProxy can stay Accepted=False.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   logging:
     level:
