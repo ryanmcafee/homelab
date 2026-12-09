@@ -354,11 +354,11 @@ tools:
   # renovate: datasource=github-releases depName=siderolabs/talos
   talos: "v1.14.7"
   # renovate: datasource=github-releases depName=kubernetes/kubernetes
-  kubernetes: "v1.37.3"
+  kubernetes: "v1.37.4"
   # renovate: datasource=github-releases depName=hashicorp/terraform
-  terraform: "1.17.2"
+  terraform: "1.17.3"
   # renovate: datasource=github-releases depName=helm/helm
-  helm: "4.3.2"
+  helm: "4.3.3"
   # renovate: datasource=github-releases depName=kubernetes-sigs/kind
   kind: "v0.33.0"
   # renovate: datasource=github-releases depName=kyverno/chainsaw
