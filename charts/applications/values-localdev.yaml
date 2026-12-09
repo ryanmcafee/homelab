@@ -1539,7 +1539,7 @@ openclaw:
         memory: 512Mi
       limits:
         cpu: "1"
-        memory: 1Gi
+        memory: 2Gi
 
   # PostSync smoke hook: the gateway's unauthenticated liveness path on the
   # Instance Service (gateway port 18789); the Control UI itself needs the token.
