@@ -298,6 +298,39 @@ unaffected. `validateOpenClawMetricsIngress` (`internal/verify/openclaw.go`, che
 NetworkPolicy and a ServiceMonitor without `AllowedPeers` naming the kube-prometheus-stack
 namespace.
 
+## Data directory permissions (`fix-data-perms`)
+
+From 2026.12.7, OpenClaw checks its state, cache and log directories at startup. If one is
+writable by group or others and has no sticky bit, it exits 78 (EX_CONFIG) with `No safe directory
+is available ... is writable by group or others and has no sticky bit`. The operator's pod
+securityContext sets `fsGroup: 1000`. On a storage class that honours fsGroup (democratic-csi in
+homelab), the kubelet makes the whole data PVC group-writable (g+rwX plus setgid), so the gateway
+crash-loops (`KubePodNotReady` / `KubePodCrashLooping` on `openclaw-0`). Kind's `local-path` ignores
+fsGroup, so level 2 on Kind cannot reproduce the failure.
+
+`charts/openclaw` (`dataPermissions`, on by default) adds two things:
+
+- **`fix-data-perms` init container.** It uses the instance image and runs as uid 1000 with no
+  capabilities and a read-only root filesystem, after the operator's init containers and after the
+  kubelet's fsGroup pass. It mounts the operator's `data` volume at `/data`. It removes group and
+  other write from every directory uid 1000 owns there (`.cache`, `.config`, `.local`, the
+  workspace and so on) and makes `tmp` (`/home/openclaw/.openclaw/tmp`) sticky. It prints
+  `stat` for each directory. It exits non-zero if one OpenClaw needs is still unsafe, so the pod
+  stays in `Init:Error` with a clear reason instead of crash-looping in the gateway.
+  - **Limit:** a fresh ext4 volume's root directory (`/home/openclaw/.openclaw`) is owned by
+    root. A non-root container cannot chmod it, so it stays group-writable, and OpenClaw falls
+    back from it to `.openclaw/tmp`. Root is deliberately not added for this.
+- **`podSecurityContext.fsGroupChangePolicy: OnRootMismatch`.** This stops the kubelet re-walking
+  the volume on every mount and re-adding group-write. `fsGroup`, `runAsUser` and `runAsGroup` keep
+  the CRD defaults (1000).
+
+`[openclaw-data-perms]` in `tests/policy/openclaw.rego` fails level 0 if an Instance has no
+`fix-data-perms` init container, or if that container runs as root. Setting
+`dataPermissions.enabled: false` requires `dataPermissions.disabledReason`, which the chart renders
+as the paired policy exemption. `bun ./check.ts security` (`e2e/openclaw`) asserts that the init
+container exited 0 and that the live directory modes are safe. **Keep this in place across image
+bumps.** A Kind pass does not prove it is no longer needed.
+
 ## Backups: not implemented, and why
 
 The operator ships backup and restore Jobs plus a CronJob (`spec.backup`, `spec.restoreFrom`,

@@ -13,8 +13,16 @@ default_instance := {
 			"optional": true,
 		}}}],
 		"config": {"raw": {"models": {"providers": {"anthropic": {"apiKey": "${ANTHROPIC_OAUTH_TOKEN}"}}}}},
+		"initContainers": [data_perms_init],
 	},
 }
+
+data_perms_init := {
+	"name": "fix-data-perms",
+	"securityContext": {"runAsUser": 1000, "runAsGroup": 1000, "runAsNonRoot": true},
+}
+
+with_inits(inits) := object.union(default_instance, {"spec": object.union(default_instance.spec, {"initContainers": inits})})
 
 with_env(entries) := object.union(default_instance, {"spec": object.union(default_instance.spec, {"env": entries})})
 
@@ -225,4 +233,38 @@ test_instance_app_routed_to_internal_gateway_fails if {
 test_instance_app_with_disabled_route_passes if {
 	route := {"enabled": false, "gateway": {"name": "envoy-internal", "namespace": "envoy-gateway-system"}}
 	count(deny) == 0 with input as instance_app(route)
+}
+
+test_instance_without_data_perms_init_fails if {
+	some m in deny with input as with_inits([])
+	startswith(m, "[openclaw-data-perms]")
+}
+
+# Another init container does not stand in for the permission fix.
+test_instance_with_only_other_init_fails if {
+	some m in deny with input as with_inits([{"name": "something-else"}])
+	startswith(m, "[openclaw-data-perms]")
+}
+
+test_data_perms_init_as_root_fails if {
+	some m in deny with input as with_inits([object.union(data_perms_init, {"securityContext": {"runAsUser": 0}})])
+	startswith(m, "[openclaw-data-perms]")
+}
+
+test_data_perms_init_run_as_non_root_false_fails if {
+	some m in deny with input as with_inits([object.union(data_perms_init, {"securityContext": {"runAsNonRoot": false}})])
+	startswith(m, "[openclaw-data-perms]")
+}
+
+# dataPermissions.enabled=false renders the paired exemption with its reason.
+test_data_perms_exempt_passes if {
+	obj := object.union(with_inits([]), {"metadata": {
+		"name": "openclaw",
+		"namespace": "openclaw",
+		"annotations": {
+			"homelab.local/policy-exempt": "openclaw-data-perms",
+			"homelab.local/policy-exempt-reason": "test fixture",
+		},
+	}})
+	count(deny) == 0 with input as obj
 }

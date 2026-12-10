@@ -141,6 +141,46 @@ interpolated(value) := {name |
 	name := match[1]
 }
 
+# data_perms_container is the init container charts/openclaw adds to make the
+# data volume acceptable to OpenClaw's safe-directory check.
+data_perms_container := "fix-data-perms"
+
+data_perms_inits := [c |
+	some c in object.get(input, ["spec", "initContainers"], [])
+	object.get(c, "name", "") == data_perms_container
+]
+
+# openclaw-data-perms: OpenClaw 2026.12.7 and later exit 78 (EX_CONFIG) when the
+# state, cache or log directory is writable by group or others and has no sticky
+# bit. The data PVC gets group-write from the kubelet's fsGroup pass on every
+# storage class that honours fsGroup (democratic-csi in homelab; not local-path
+# on Kind, so level 2 cannot catch its absence). The fix-data-perms init
+# container removes that bit after the kubelet runs; dropping it brings the
+# crash loop back in production only.
+deny contains msg if {
+	is_instance
+	not lib.is_exempt(input, "openclaw-data-perms")
+	count(data_perms_inits) == 0
+	msg := sprintf("[openclaw-data-perms] %s: no %s init container; OpenClaw refuses to start on a group-writable data volume (fsGroup), see docs/apps/openclaw.md", [lib.id(input), data_perms_container])
+}
+
+# It only has to chmod what uid 1000 owns, so root is never needed.
+deny contains msg if {
+	is_instance
+	not lib.is_exempt(input, "openclaw-data-perms")
+	some c in data_perms_inits
+	runs_as_root(object.get(c, "securityContext", {}))
+	msg := sprintf("[openclaw-data-perms] %s: %s must run as the non-root OpenClaw user (runAsUser != 0, runAsNonRoot true)", [lib.id(input), data_perms_container])
+}
+
+runs_as_root(sc) if {
+	object.get(sc, "runAsUser", null) == 0
+}
+
+runs_as_root(sc) if {
+	object.get(sc, "runAsNonRoot", null) == false
+}
+
 # openclaw-shared-route: the internal Gateway is provisioned for the LAN as well
 # as the tailnet (configuration/templates/helm-addons.tmpl gateways.internal), so
 # a route on it puts the Control UI in front of every LAN client behind the

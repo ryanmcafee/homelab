@@ -213,6 +213,62 @@ async function baseline(): Promise<void> {
     "operator Application explicitly enables SSA; counterfactual excluded (README)",
   );
 }
+// OpenClaw 2026.12.7+ exits 78 when a state/cache/log directory is writable by
+// group or others without the sticky bit. Kind's local-path ignores fsGroup, so
+// this cannot reproduce the production failure; it proves the fix-data-perms
+// init container ran cleanly and left modes the gateway accepts.
+function dataPermissions(): void {
+  const p = pod();
+  const init = (p.status.initContainerStatuses ?? []).find(
+    (s: Obj) => s.name === "fix-data-perms",
+  );
+  check(init, "fix-data-perms init container present in live pod");
+  check(
+    init.state?.terminated?.exitCode === 0,
+    "fix-data-perms terminated with exit code 0",
+  );
+  const spec = p.spec.initContainers.find(
+    (c: Obj) => c.name === "fix-data-perms",
+  );
+  check(
+    spec.securityContext?.runAsUser !== 0 &&
+      spec.securityContext?.runAsNonRoot === true,
+    "fix-data-perms runs as non-root",
+  );
+  const home = "/home/openclaw";
+  const paths = [".cache", ".config", ".local", ".openclaw/tmp"].map(
+    (d) => `${home}/${d}`,
+  );
+  // Modes only (octal); no file contents leave the pod.
+  const modes = k([
+    "exec",
+    "-n",
+    ns,
+    p.metadata.name,
+    "-c",
+    "openclaw",
+    "--",
+    "stat",
+    "-c",
+    "%a %n",
+    ...paths,
+  ])
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(" "));
+  check(modes.length === paths.length, "stat reported every data directory");
+  for (const [octal, path] of modes) {
+    const mode = parseInt(octal, 8);
+    const sticky = (mode & 0o1000) !== 0;
+    console.log(`MODE ${octal} ${path}`);
+    check(
+      (mode & 0o022) === 0 || sticky,
+      `${path} not writable by group or others without sticky bit`,
+    );
+    if (path.endsWith("/.openclaw/tmp"))
+      check(sticky && (mode & 0o022) === 0, `${path} private and sticky`);
+  }
+}
 async function security(): Promise<void> {
   const deployments = get("deployments", undefined, "openclaw-system").items;
   check(
@@ -286,6 +342,7 @@ async function security(): Promise<void> {
       `impersonated Secret read in ${namespace}: ${expected}, exit ${exit}`,
     );
   }
+  dataPermissions();
   const services = get("services").items.map((s: Obj) => s.metadata.name);
   check(
     services.includes(

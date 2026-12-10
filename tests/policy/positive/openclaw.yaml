@@ -34,3 +34,15 @@ spec:
         defaults:
           model:
             primary: anthropic/claude-opus-5-5
+  initContainers:
+    - name: fix-data-perms
+      image: ghcr.io/openclaw/openclaw:2026.12.7
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL

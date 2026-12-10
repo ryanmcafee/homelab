@@ -8,10 +8,72 @@ kind: OpenClawInstance
 metadata:
   name: {{ .Values.name }}
   namespace: {{ .Values.namespace }}
+  {{- $perms := .Values.dataPermissions }}
+  {{- if not $perms.enabled }}
+  annotations:
+    homelab.local/policy-exempt: openclaw-data-perms
+    homelab.local/policy-exempt-reason: {{ required "dataPermissions.disabledReason is required when dataPermissions.enabled is false" $perms.disabledReason | quote }}
+  {{- end }}
 spec:
   image:
     repository: {{ .Values.image.repository }}
     tag: {{ .Values.image.tag | quote }}
+  {{- if $perms.enabled }}
+  # OpenClaw 2026.12.7+ refuses a state/cache/log directory that is writable by
+  # group or others without the sticky bit (exit 78). These run after the
+  # kubelet's fsGroup pass has made the PVC group-writable (values.yaml
+  # dataPermissions), as the OpenClaw user, and fail loudly if a directory
+  # OpenClaw needs is still unsafe.
+  initContainers:
+    - name: fix-data-perms
+      image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          cd /data
+          for d in {{ join " " (concat $perms.privateDirs $perms.stickyDirs) }}; do
+            mkdir -p "$d"
+          done
+          # Every directory uid 1000 owns, not just the top level: the kubelet's
+          # fsGroup pass adds group-write recursively. lost+found stays root's.
+          find /data -xdev -mindepth 1 -type d -user "$(id -u)" \( -perm -0020 -o -perm -0002 \) -exec chmod go-w {} +
+          {{- range $perms.stickyDirs }}
+          chmod +t {{ . | quote }}
+          {{- end }}
+          if [ "$(stat -c %u /data)" = "$(id -u)" ]; then
+            chmod go-w /data
+          else
+            echo "fix-data-perms: /data is owned by $(stat -c %U:%G /data), not uid $(id -u); OpenClaw falls back to tmp"
+          fi
+          bad=0
+          for d in /data {{ join " " (concat $perms.privateDirs $perms.stickyDirs) }}; do
+            stat -c '%a %U:%G %n' "$d"
+            [ "$d" = /data ] && continue
+            if [ -n "$(find "$d" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) ! -perm -1000)" ]; then
+              echo "fix-data-perms: $d is still writable by group or others; OpenClaw will exit 78" >&2
+              bad=1
+            fi
+          done
+          exit "$bad"
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        {{- toYaml $perms.resources | nindent 8 }}
+      volumeMounts:
+        - name: {{ $perms.volumeName }}
+          mountPath: /data
+  {{- end }}
   {{- $secretKeys := list }}
   {{- if .Values.adapters.apiKeys.anthropic.enabled }}
   {{- $secretKeys = append $secretKeys "ANTHROPIC_API_KEY" }}
@@ -115,6 +177,13 @@ spec:
         - {{ .Values.hostname }}
     {{- end }}
   security:
+    {{- if and $perms.enabled $perms.fsGroupChangePolicy }}
+    # fsGroup, runAsUser and runAsGroup keep the CRD defaults (1000). Without
+    # OnRootMismatch the kubelet re-adds group-write to the whole PVC on every
+    # mount, undoing fix-data-perms until it runs again.
+    podSecurityContext:
+      fsGroupChangePolicy: {{ $perms.fsGroupChangePolicy }}
+    {{- end }}
     networkPolicy:
       enabled: {{ .Values.security.networkPolicy.enabled }}
       {{- if .Values.route.enabled }}

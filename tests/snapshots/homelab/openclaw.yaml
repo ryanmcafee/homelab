@@ -13,6 +13,63 @@ spec:
   image:
     repository: ghcr.io/openclaw/openclaw
     tag: "2026.12.7"
+  # OpenClaw 2026.12.7+ refuses a state/cache/log directory that is writable by
+  # group or others without the sticky bit (exit 78). These run after the
+  # kubelet's fsGroup pass has made the PVC group-writable (values.yaml
+  # dataPermissions), as the OpenClaw user, and fail loudly if a directory
+  # OpenClaw needs is still unsafe.
+  initContainers:
+    - name: fix-data-perms
+      image: "ghcr.io/openclaw/openclaw:2026.12.7"
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          cd /data
+          for d in .cache .config .local tmp; do
+            mkdir -p "$d"
+          done
+          # Every directory uid 1000 owns, not just the top level: the kubelet's
+          # fsGroup pass adds group-write recursively. lost+found stays root's.
+          find /data -xdev -mindepth 1 -type d -user "$(id -u)" \( -perm -0020 -o -perm -0002 \) -exec chmod go-w {} +
+          chmod +t "tmp"
+          if [ "$(stat -c %u /data)" = "$(id -u)" ]; then
+            chmod go-w /data
+          else
+            echo "fix-data-perms: /data is owned by $(stat -c %U:%G /data), not uid $(id -u); OpenClaw falls back to tmp"
+          fi
+          bad=0
+          for d in /data .cache .config .local tmp; do
+            stat -c '%a %U:%G %n' "$d"
+            [ "$d" = /data ] && continue
+            if [ -n "$(find "$d" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) ! -perm -1000)" ]; then
+              echo "fix-data-perms: $d is still writable by group or others; OpenClaw will exit 78" >&2
+              bad=1
+            fi
+          done
+          exit "$bad"
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        limits:
+          cpu: 500m
+          memory: 64Mi
+        requests:
+          cpu: 10m
+          memory: 16Mi
+      volumeMounts:
+        - name: data
+          mountPath: /data
   # Optional keys of the credentials Secret (the enabled per-provider API keys,
   # then extraSecretEnv) followed by extraEnv. Named one by one on purpose: a
   # whole-Secret reference would inject every key, including the ones no toggle
@@ -67,6 +124,11 @@ spec:
         matchLabels:
           app.kubernetes.io/name: prometheus
   security:
+    # fsGroup, runAsUser and runAsGroup keep the CRD defaults (1000). Without
+    # OnRootMismatch the kubelet re-adds group-write to the whole PVC on every
+    # mount, undoing fix-data-perms until it runs again.
+    podSecurityContext:
+      fsGroupChangePolicy: OnRootMismatch
     networkPolicy:
       enabled: true
   observability:
