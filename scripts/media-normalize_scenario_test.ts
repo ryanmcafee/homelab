@@ -405,7 +405,7 @@ test.skipIf(!ready)(
 );
 
 test.skipIf(!ready)(
-  "scenario: the old ffmpeg remux of the same release fails the direct-play checks",
+  "scenario: the old ffmpeg remux fails the direct-play checks until a run rewrites it with mkvmerge",
   async () => {
     const dir = scratch();
     const media = await releaseLikeFile(dir, 20);
@@ -430,6 +430,10 @@ test.skipIf(!ready)(
       problems.some((p) => p.includes("top-level elements carry a CRC-32")),
       problems.join("; "),
     );
+    const fixed = await processFile(old, context());
+    assertEquals(fixed.status, "remuxed", fixed.reason);
+    assertEquals(fixed.reason, "ffmpeg-muxed");
+    assertEquals(await directPlayProblems(old), []);
   },
   TIMEOUT_MS,
 );

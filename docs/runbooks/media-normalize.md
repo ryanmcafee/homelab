@@ -24,7 +24,9 @@ dependencies beyond ffmpeg/ffprobe that have the ac3 encoder and mkvmerge; tests
    `.<name>.ac3.tmp.mka`, and mkvmerge muxes it in front of the original tracks. An LG webOS TV
    lost sound on ffmpeg-muxed Matroska (December 2026, see Scenario test); ffmpeg drops the
    original audio tracks' default duration and writes every audio frame as its own block. Other
-   containers are still remuxed by ffmpeg.
+   containers are still remuxed by ffmpeg. A Matroska file whose `mkvmerge -J` writing application
+   is `Lavf` (an earlier run of this script, or a release muxed by ffmpeg) is rewritten by mkvmerge
+   even when nothing else changes; it logs `remuxed` with reason `ffmpeg-muxed`.
 3. **Subtitles.** Text tracks (subrip, ass/ssa, mov_text, webvtt) and EIA-608 closed captions in
    the video stream become sidecars named for Plex: `<base>.<lang>[.forced][.sdh].srt`, `und` when
    the language is unknown, captions as `eng.sdh`. An identical existing sidecar is left alone; a
@@ -81,7 +83,7 @@ stripped or strippable) and pending (waiting for a sidecar).
 | `DRY_RUN` / `--dry-run` | false | Probe and plan, write nothing |
 | `CONCURRENCY` / `--concurrency` | 2 | Files at once |
 | `MIN_AGE_MINUTES` / `--min-age-minutes` | 60 | Skip recently modified files |
-| `STATE_FILE` | unset | JSONL of finished files (path, size, mtime): a re-run skips them |
+| `STATE_FILE` | unset | JSONL of finished files (path, size, mtime, version): a re-run skips them; entries from an older version are probed again |
 | `EXCLUDE` | unset (`sample` in the backfill) | Comma-separated path substrings to skip, any case |
 | `SUBTITLE_LANGUAGES` | `eng,und` | Sidecar and image-strip languages (ISO 639-1 or -2); `all` for every language |
 | `FFMPEG`, `FFPROBE`, `FFMPEG_LIBRARY_PATH` | PATH | Binaries; with a library path both run through its `ld-linux-x86-64.so.2` |

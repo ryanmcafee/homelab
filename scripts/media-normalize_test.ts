@@ -45,6 +45,9 @@ import {
   main,
   normalizeLanguage,
   parseLdd,
+  fileStateStore,
+  isFfmpegMatroska,
+  parseMkvIdentity,
   parseProbe,
   planAudio,
   planSubtitles,
@@ -1167,6 +1170,7 @@ const context = (tools: Tools, overrides: Partial<RunContext> = {}) => {
 const fakeTools = (
   probes: Map<string, Probe>,
   onFfmpeg: (args: string[]) => void,
+  writers: Map<string, string> = new Map(),
 ): Tools => ({
   probe: async (path) => {
     const probe = probes.get(path);
@@ -1174,7 +1178,10 @@ const fakeTools = (
     return probe;
   },
   ffmpeg: async (args) => onFfmpeg(args),
-  mkvTracks: async (path) => mkvTracksOf(probes.get(path)),
+  mkvIdentify: async (path) => ({
+    writingApp: writers.get(path) ?? "mkvmerge v104.0 64-bit",
+    tracks: mkvTracksOf(probes.get(path)),
+  }),
   mkvmerge: async (args) =>
     onFfmpeg([...args, args[args.indexOf("--output") + 1]]),
 });
@@ -1674,6 +1681,110 @@ test("processFile leaves a pending file alone once its flags are clear", async (
     kept: 0,
   });
   assertEquals(recorded, []);
+});
+
+test("parseMkvIdentity reads the writing application and tracks", () => {
+  const identity = parseMkvIdentity({
+    container: { properties: { writing_application: "Lavf63.1.100" } },
+    tracks: [{ id: 0, type: "video" }],
+  });
+  assertEquals(identity, {
+    writingApp: "Lavf63.1.100",
+    tracks: [{ id: 0, type: "video" }],
+  });
+  assertEquals(parseMkvIdentity({}), { writingApp: "", tracks: [] });
+});
+
+test("isFfmpegMatroska is true only for files libavformat wrote", () => {
+  assertEquals(
+    isFfmpegMatroska({ writingApp: "Lavf63.1.100", tracks: [] }),
+    true,
+  );
+  assertEquals(
+    isFfmpegMatroska({
+      writingApp: "mkvmerge v104.0 ('Chimera') 64-bit",
+      tracks: [],
+    }),
+    false,
+  );
+});
+
+const ffmpegMuxedRun = async (dryRun: boolean) => {
+  const dir = scratch();
+  const media = join(dir, "Movie (2001).mkv");
+  writeFileSync(media, "ffmpeg mux");
+  const before = probeOf([
+    video(),
+    stream({ codec: "ac3", channels: 6, isDefault: true }),
+    stream({ codec: "eac3", channels: 6 }),
+  ]);
+  const probes = new Map([[media, before]]);
+  const writers = new Map([[media, "Lavf63.1.100"]]);
+  const calls: string[] = [];
+  const tools: Tools = {
+    ...fakeTools(probes, () => {}, writers),
+    ffmpeg: async (args) => {
+      calls.push(`ffmpeg ${args.join(" ")}`);
+    },
+    mkvmerge: async (args) => {
+      calls.push(`mkvmerge ${args.join(" ")}`);
+      const out = args[args.indexOf("--output") + 1];
+      writeFileSync(out, "mkvmerge mux");
+      probes.set(out, before);
+    },
+  };
+  const result = await processFile(
+    media,
+    context(tools, { config: { ...context(tools).config, dryRun } }),
+  );
+  return { media, result, calls };
+};
+
+test("processFile rewrites an ffmpeg-muxed Matroska file with mkvmerge alone", async () => {
+  const { media, result, calls } = await ffmpegMuxedRun(false);
+  assertEquals(result.status, "remuxed", result.reason);
+  assertEquals(result.reason, "ffmpeg-muxed");
+  assertEquals(readFileSync(media, "utf8"), "mkvmerge mux");
+  assertEquals(calls.length, 1);
+  assert(calls[0].startsWith("mkvmerge --output "), calls[0]);
+  assert(!calls[0].includes("--default-track-flag"), calls[0]);
+});
+
+test("processFile plans the mkvmerge rewrite of an ffmpeg-muxed file in a dry run", async () => {
+  const { media, result, calls } = await ffmpegMuxedRun(true);
+  assertEquals(result.status, "planned", result.reason);
+  assertEquals(result.reason, "ffmpeg-muxed");
+  assertEquals(readFileSync(media, "utf8"), "ffmpeg mux");
+  assertEquals(calls, []);
+});
+
+test("processFile leaves an ffmpeg-muxed mp4 alone", async () => {
+  const dir = scratch();
+  const media = join(dir, "movie.mp4");
+  writeFileSync(media, "original");
+  const probe = probeOf(
+    [video(), stream({ codec: "ac3", channels: 6, isDefault: true })],
+    { formatName: "mov,mp4,m4a,3gp,3g2,mj2" },
+  );
+  const tools = fakeTools(new Map([[media, probe]]), () => {
+    throw new Error("must not run");
+  });
+  assertEquals((await processFile(media, context(tools))).status, "unchanged");
+});
+
+test("fileStateStore forgets entries recorded before the mkvmerge rewrite", async () => {
+  const path = join(scratch(), "state.jsonl");
+  writeFileSync(
+    path,
+    `${JSON.stringify({ path: "/tv/old.mkv", size: 10, mtimeMs: 5 })}\n`,
+  );
+  const store = await fileStateStore(path);
+  assertEquals(store.seen("/tv/old.mkv", 10, 5), false);
+  await store.record("/tv/new.mkv", 20, 7.9);
+  assertEquals(store.seen("/tv/new.mkv", 20, 7), true);
+  const reloaded = await fileStateStore(path);
+  assertEquals(reloaded.seen("/tv/new.mkv", 20, 7), true);
+  assertEquals(reloaded.seen("/tv/old.mkv", 10, 5), false);
 });
 
 test("processFile skips a file the state store already recorded", async () => {

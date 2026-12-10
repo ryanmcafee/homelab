@@ -16,7 +16,9 @@
  *    and file name never change (mkv, mp4/m4v/mov, avi, ts); others are skipped.
  *    Matroska is written by mkvmerge (ffmpeg only encodes the AC3 to a hidden
  *    `.<name>.ac3.tmp.mka`): some players, LG webOS among them, lose audio on
- *    ffmpeg-muxed Matroska. Other containers are remuxed by ffmpeg.
+ *    ffmpeg-muxed Matroska. Other containers are remuxed by ffmpeg. A Matroska
+ *    file ffmpeg muxed (an earlier run, or the release) is rewritten by
+ *    mkvmerge even when nothing else changes (reason ffmpeg-muxed).
  * 2. Safety: the remux goes to a hidden `.<name>.remux.tmp.<ext>` in the same
  *    directory (also the per-file lock), is verified with ffprobe (duration
  *    within 0.5 s, identical video, audio count +1 with a default ac3 first,
@@ -56,7 +58,7 @@
  *   LOCK_STALE_MINUTES      an older temp file is a dead run's (default 360)
  *   EXCLUDE                 comma-separated path substrings to skip (any case)
  *   SUBTITLE_LANGUAGES      sidecar languages (ISO 639-1 or -2); default eng,und; all for every language
- *   STATE_FILE              JSONL of processed files (path, size, mtime); resumes a walk
+ *   STATE_FILE              JSONL of processed files (path, size, mtime, version); resumes a walk
  *   FFMPEG, FFPROBE         binaries (default ffmpeg, ffprobe on PATH)
  *   FFMPEG_LIBRARY_PATH     run both through the ld-linux loader in this directory (a bundle's lib)
  *   MKVMERGE                binary (default mkvmerge on PATH)
@@ -199,6 +201,9 @@ const ISO_639_1: Record<string, string> = {
 };
 
 const DEFAULT_SUBTITLE_LANGUAGES = "eng,und";
+const FFMPEG_MUXED = "ffmpeg-muxed";
+// Entries without this version predate the mkvmerge rewrite, so their files are probed again.
+const STATE_VERSION = 2;
 
 const SIDECAR_FLAGS = new Set(["sdh", "cc", "forced", "default"]);
 
@@ -281,7 +286,7 @@ export interface FileResult {
 export interface Tools {
   probe(path: string): Promise<Probe>;
   ffmpeg(args: string[], timeoutMs?: number): Promise<void>;
-  mkvTracks(path: string): Promise<MkvTrack[]>;
+  mkvIdentify(path: string): Promise<MkvIdentity>;
   mkvmerge(args: string[], timeoutMs?: number): Promise<void>;
 }
 
@@ -683,6 +688,25 @@ export function parseMkvTracks(json: unknown): MkvTrack[] {
     type: text(t.type),
   }));
 }
+
+export interface MkvIdentity {
+  writingApp: string;
+  tracks: MkvTrack[];
+}
+
+export function parseMkvIdentity(json: unknown): MkvIdentity {
+  const container =
+    isRecord(json) && isRecord(json.container) ? json.container : {};
+  const properties = isRecord(container.properties) ? container.properties : {};
+  return {
+    writingApp: text(properties.writing_application),
+    tracks: parseMkvTracks(json),
+  };
+}
+
+/** mkvmerge -J reports the segment's WritingApp, which a copied ENCODER tag cannot mask as ffprobe's encoder can. */
+export const isFfmpegMatroska = (identity: MkvIdentity) =>
+  identity.writingApp.startsWith("Lavf");
 
 export function ac3TempPathFor(mediaPath: string): string {
   return join(dirname(mediaPath), `.${basename(mediaPath)}.ac3.tmp.mka`);
@@ -1244,8 +1268,8 @@ export function systemTools(
     return result.stdout;
   };
   return {
-    async mkvTracks(path) {
-      return parseMkvTracks(
+    async mkvIdentify(path) {
+      return parseMkvIdentity(
         JSON.parse(await runMkvmerge(["-J", path], 600_000)),
       );
     },
@@ -1516,11 +1540,11 @@ async function remuxMatroska(
   media: string,
   lock: string,
   plan: RemuxPlan,
+  tracks: MkvTrack[],
   extraOutputs: string[],
   ctx: RunContext,
   timeoutMs: number,
 ): Promise<void> {
-  const tracks = await ctx.tools.mkvTracks(media);
   const audio = plan.audio;
   const encoded =
     audio.action === "add-ac3" && audio.encode ? ac3TempPathFor(media) : null;
@@ -1598,6 +1622,10 @@ export async function processFile(
     const probe = await ctx.tools.probe(media);
     const audio = planAudio(probe);
     const jobs = planSubtitles(probe, config.subtitleLanguages);
+    const identity =
+      container === "matroska" ? await ctx.tools.mkvIdentify(media) : null;
+    const rewrap = identity !== null && isFfmpegMatroska(identity);
+    const rewrapOnly = (plan: RemuxPlan) => rewrap && !needsRemux(plan);
     const hasImageSubtitles = ofType(probe, "subtitle").some((s) =>
       IMAGE_SUBTITLE_CODECS.has(s.codec),
     );
@@ -1623,8 +1651,11 @@ export async function processFile(
         ),
       };
       const image = imageState(plan.subtitles);
-      const fields = { ...(image ? { imageSubtitles: image } : {}) };
-      if (!needsRemux(plan) && sidecars.length === 0) {
+      const fields = {
+        ...(image ? { imageSubtitles: image } : {}),
+        ...(rewrapOnly(plan) ? { reason: FFMPEG_MUXED } : {}),
+      };
+      if (!needsRemux(plan) && !rewrap && sidecars.length === 0) {
         return result("unchanged", {
           ...fields,
           ...(audio.action === "none" ? { reason: audio.reason } : {}),
@@ -1658,10 +1689,18 @@ export async function processFile(
         config.subtitleLanguages,
       ),
     };
-    const remuxing = needsRemux(plan);
+    const remuxing = needsRemux(plan) || rewrap;
     const extraOutputs = extractFirst ? [] : subtitleOutputArgs(streamOutputs);
-    if (remuxing && container === "matroska") {
-      await remuxMatroska(media, lock, plan, extraOutputs, ctx, timeoutMs);
+    if (remuxing && identity !== null) {
+      await remuxMatroska(
+        media,
+        lock,
+        plan,
+        identity.tracks,
+        extraOutputs,
+        ctx,
+        timeoutMs,
+      );
     } else if (remuxing) {
       await ctx.tools.ffmpeg(
         [
@@ -1689,6 +1728,7 @@ export async function processFile(
       ...audioFields,
       ...(image ? { imageSubtitles: image } : {}),
       ...(audio.action === "none" ? { reason: audio.reason } : {}),
+      ...(rewrapOnly(plan) ? { reason: FFMPEG_MUXED } : {}),
     });
     if (!image?.pending) {
       const after = await stat(media);
@@ -1802,7 +1842,7 @@ export function makeLogger(format: "json" | "nzbget"): Logger {
   };
 }
 
-async function fileStateStore(path: string): Promise<StateStore> {
+export async function fileStateStore(path: string): Promise<StateStore> {
   const seen = new Map<string, string>();
   const key = (size: number, mtimeMs: number) =>
     `${size}:${Math.trunc(mtimeMs)}`;
@@ -1810,7 +1850,11 @@ async function fileStateStore(path: string): Promise<StateStore> {
     for (const line of (await readFile(path, "utf8")).split("\n")) {
       if (!line.trim()) continue;
       const entry: unknown = JSON.parse(line);
-      if (isRecord(entry) && typeof entry.path === "string") {
+      if (
+        isRecord(entry) &&
+        typeof entry.path === "string" &&
+        entry.version === STATE_VERSION
+      ) {
         seen.set(
           entry.path,
           key(numberOr(entry.size, 0), numberOr(entry.mtimeMs, 0)),
@@ -1827,7 +1871,7 @@ async function fileStateStore(path: string): Promise<StateStore> {
       seen.set(p, key(size, mtimeMs));
       await appendFile(
         path,
-        `${JSON.stringify({ path: p, size, mtimeMs: Math.trunc(mtimeMs) })}\n`,
+        `${JSON.stringify({ path: p, size, mtimeMs: Math.trunc(mtimeMs), version: STATE_VERSION })}\n`,
       );
     },
   };
