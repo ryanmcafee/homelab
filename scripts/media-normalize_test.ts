@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, test } from "bun:test";
 import {
   Arr,
@@ -38,7 +38,10 @@ import {
   type MkvTrack,
   ac3EncodeArgs,
   ac3TempPathFor,
+  audioLagSeconds,
+  audioTempPathFor,
   buildMkvmergeArgs,
+  extractAudioArgs,
   parseMkvTracks,
   hookTarget,
   loaderIn,
@@ -920,6 +923,26 @@ test("ac3EncodeArgs encodes only the source track, without metadata or chapters"
 const mkvTracks = (types: string[]): MkvTrack[] =>
   types.map((type, id) => ({ id, type }));
 
+test("extractAudioArgs copies one audio track and nothing else into its own file", () => {
+  assertEquals(
+    extractAudioArgs("/m/Film.mkv", "/m/.Film.mkv.audio.tmp.mka", 2),
+    [
+      "--output",
+      "/m/.Film.mkv.audio.tmp.mka",
+      "--audio-tracks",
+      "2",
+      "--no-video",
+      "--no-subtitles",
+      "--no-buttons",
+      "--no-chapters",
+      "--no-attachments",
+      "--no-global-tags",
+      "/m/Film.mkv",
+    ],
+  );
+  assertEquals(audioTempPathFor("/m/Film.mkv"), "/m/.Film.mkv.audio.tmp.mka");
+});
+
 test("buildMkvmergeArgs orders video, the new ac3, the originals, then subtitles", () => {
   const probe = probeOf([
     video(),
@@ -963,31 +986,62 @@ test("buildMkvmergeArgs orders video, the new ac3, the originals, then subtitles
   ]);
 });
 
-test("buildMkvmergeArgs copies an existing ac3 from the original as the second input", () => {
+test("buildMkvmergeArgs takes a copied ac3 from its own file, never the original twice", () => {
   const probe = probeOf([
     video(),
     stream({ codec: "aac", channels: 2, isDefault: true }),
     stream({ codec: "ac3", channels: 6 }),
   ]);
-  const plan = full(probe, planAudio(probe));
-  const joined = buildMkvmergeArgs(
+  const args = buildMkvmergeArgs(
     "/in.mkv",
     "/out.mkv",
     mkvTracks(["video", "audio", "audio"]),
-    plan,
-    null,
-  ).join(" ");
+    full(probe, planAudio(probe)),
+    "/.in.audio.mka",
+  );
+  const joined = args.join(" ");
+  assertEquals(args.filter((a) => a === "/in.mkv").length, 1);
   assert(
-    joined.includes(
-      "--no-video --no-subtitles --no-buttons --audio-tracks 2 --language 2:eng",
+    joined.endsWith(
+      "--default-track-flag 0:1 /.in.audio.mka --track-order 0:0,1:0,0:1,0:2",
     ),
     joined,
   );
-  assert(
-    joined.includes(
-      "--default-track-flag 2:1 /in.mkv --track-order 0:0,1:2,0:1,0:2",
+});
+
+test("buildMkvmergeArgs moves the original's first audio track to the added file", () => {
+  const probe = probeOf([
+    video(),
+    stream({ codec: "ac3", channels: 6, isDefault: true }),
+    stream({ codec: "eac3", channels: 6 }),
+    stream({ type: "subtitle", codec: "subrip" }),
+  ]);
+  assertEquals(
+    buildMkvmergeArgs(
+      "/in.mkv",
+      "/out.mkv",
+      mkvTracks(["video", "audio", "audio", "subtitles"]),
+      full(probe, planAudio(probe)),
+      "/.in.audio.mka",
     ),
-    joined,
+    [
+      "--output",
+      "/out.mkv",
+      "--audio-tracks",
+      "2",
+      "--default-track-flag",
+      "3:0",
+      "--forced-display-flag",
+      "3:0",
+      "/in.mkv",
+      "--no-chapters",
+      "--no-attachments",
+      "--no-global-tags",
+      "--no-track-tags",
+      "/.in.audio.mka",
+      "--track-order",
+      "0:0,1:0,0:2,0:3",
+    ],
   );
 });
 
@@ -1031,12 +1085,50 @@ test("buildMkvmergeArgs fails loudly when mkvmerge sees fewer tracks than ffprob
       "/out.mkv",
       mkvTracks(["video"]),
       full(probe, planAudio(probe)),
-      null,
+      "/in.ac3.mka",
     );
   } catch (error) {
     message = String(error);
   }
   assert(message.includes("mkvmerge sees no audio track 0"), message);
+});
+
+const packets = (rows: [string, number, number | string][]) =>
+  rows.map(([type, index, pts]) => `${type},${index},${pts}`).join("\n");
+
+test("audioLagSeconds is how far an audio packet sits behind the video already written", () => {
+  assertEquals(
+    audioLagSeconds(
+      packets([
+        ["video", 0, 0],
+        ["audio", 1, 0],
+        ["video", 0, 0.04],
+        ["audio", 1, 0.032],
+        ["video", 0, 60],
+        ["audio", 1, 6.5],
+        ["subtitle", 3, 1],
+        ["audio", 2, 59.9],
+      ]),
+    ),
+    53.5,
+  );
+});
+
+test("audioLagSeconds ignores audio before the first video packet and unknown timestamps", () => {
+  assertEquals(
+    audioLagSeconds(
+      packets([
+        ["audio", 1, 0],
+        ["video", 0, "N/A"],
+        ["audio", 1, 0.032],
+        ["video", 0, 1],
+        ["audio", 1, "N/A"],
+        ["audio", 1, 0.9],
+      ]),
+    ),
+    0.1,
+  );
+  assertEquals(audioLagSeconds(""), 0);
 });
 
 test("loaderIn finds the x86-64 or aarch64 loader in a bundle", () => {
@@ -1173,6 +1265,7 @@ const fakeTools = (
   probes: Map<string, Probe>,
   onFfmpeg: (args: string[]) => void,
   writers: Map<string, string> = new Map(),
+  lags: Map<string, number> = new Map(),
 ): Tools => ({
   probe: async (path) => {
     const probe = probes.get(path);
@@ -1186,6 +1279,7 @@ const fakeTools = (
   }),
   mkvmerge: async (args) =>
     onFfmpeg([...args, args[args.indexOf("--output") + 1]]),
+  audioLag: async (path) => lags.get(path) ?? 0,
 });
 
 const mkvTracksOf = (probe: Probe | undefined): MkvTrack[] =>
@@ -1760,6 +1854,143 @@ test("processFile plans the mkvmerge rewrite of an ffmpeg-muxed file in a dry ru
   assertEquals(calls, []);
 });
 
+const interleaveRun = async (
+  lag: number,
+  options: { dryRun?: boolean; streams?: Stream[] } = {},
+) => {
+  const dir = scratch();
+  const media = join(dir, "Notting Hill (1999).mkv");
+  writeFileSync(media, "original");
+  const before = probeOf(
+    options.streams ?? [
+      video(),
+      stream({
+        codec: "ac3",
+        channels: 6,
+        isDefault: true,
+        title: "Dolby Digital 5.1",
+      }),
+      stream({ codec: "eac3", channels: 6, title: "E-AC-3 Atmos 5.1" }),
+    ],
+  );
+  const probes = new Map([[media, before]]);
+  const calls: string[] = [];
+  const measured: string[] = [];
+  const tools: Tools = {
+    ...fakeTools(probes, () => {}),
+    ffmpeg: async (args) => {
+      calls.push(`ffmpeg ${args.join(" ")}`);
+    },
+    mkvmerge: async (args) => {
+      calls.push(`mkvmerge ${args.join(" ")}`);
+      const out = args[args.indexOf("--output") + 1];
+      writeFileSync(out, "rebuilt");
+      probes.set(out, before);
+    },
+    audioLag: async (path) => {
+      measured.push(path);
+      return path === media ? lag : 0;
+    },
+  };
+  const result = await processFile(
+    media,
+    context(tools, {
+      config: { ...context(tools).config, dryRun: options.dryRun ?? false },
+    }),
+  );
+  return { media, result, calls, measured };
+};
+
+test("processFile rebuilds a file whose added ac3 trails the video", async () => {
+  const { media, result, calls, measured } = await interleaveRun(53.4);
+  assertEquals(result.status, "remuxed", result.reason);
+  assertEquals(result.reason, "audio-interleave");
+  assertEquals(readFileSync(media, "utf8"), "rebuilt");
+  assertEquals(calls.length, 2);
+  assert(
+    calls[0].startsWith(
+      `mkvmerge --output ${audioTempPathFor(media)} --audio-tracks 1 `,
+    ),
+    calls[0],
+  );
+  assert(calls[1].includes(` --audio-tracks 2 ${media} `), calls[1]);
+  assert(
+    calls[1].endsWith(`${audioTempPathFor(media)} --track-order 0:0,1:0,0:2`),
+    calls[1],
+  );
+  assertEquals(measured, [media, tempPathFor(media)]);
+  assertEquals(readdirSync(dirname(media)), ["Notting Hill (1999).mkv"]);
+});
+
+test("processFile leaves a file whose added ac3 is interleaved with the video", async () => {
+  const { result, calls } = await interleaveRun(0.4);
+  assertEquals(result.status, "unchanged", result.reason);
+  assertEquals(result.reason, "default audio is ac3");
+  assertEquals(calls, []);
+});
+
+test("processFile plans the interleave rebuild in a dry run", async () => {
+  const { media, result, calls } = await interleaveRun(53.4, { dryRun: true });
+  assertEquals(result.status, "planned", result.reason);
+  assertEquals(result.reason, "audio-interleave");
+  assertEquals(readFileSync(media, "utf8"), "original");
+  assertEquals(calls, []);
+});
+
+test("processFile measures interleave only on files with the ac3 media-normalize adds", async () => {
+  const release = await interleaveRun(53.4, {
+    streams: [
+      video(),
+      stream({ codec: "ac3", channels: 6, isDefault: true, title: "Surround" }),
+      stream({ codec: "eac3", channels: 6 }),
+    ],
+  });
+  assertEquals(release.measured, []);
+  assertEquals(release.result.status, "unchanged", release.result.reason);
+  const single = await interleaveRun(53.4, {
+    streams: [
+      video(),
+      stream({
+        codec: "ac3",
+        channels: 6,
+        isDefault: true,
+        title: "Dolby Digital 5.1",
+      }),
+    ],
+  });
+  assertEquals(single.measured, []);
+});
+
+test("processFile keeps the original when the remux leaves audio behind the video", async () => {
+  const dir = scratch();
+  const media = join(dir, "ep.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([
+    video(),
+    stream({ codec: "eac3", channels: 6, isDefault: true }),
+  ]);
+  const probes = new Map([[media, before]]);
+  const lock = tempPathFor(media);
+  const tools = fakeTools(
+    probes,
+    (args) => {
+      const out = args[args.length - 1];
+      writeFileSync(out, "remuxed");
+      probes.set(out, remuxed(before, planAudio(before)));
+    },
+    new Map(),
+    new Map([[lock, 53]]),
+  );
+  const result = await processFile(media, context(tools));
+  assertEquals(result.status, "failed");
+  assert(
+    (result.reason ?? "").includes("audio trails video by 53.0 s"),
+    result.reason,
+  );
+  assertEquals(readFileSync(media, "utf8"), "original");
+  assertEquals(readdirSync(dir), ["ep.mkv"]);
+});
+
 test("processFile leaves an ffmpeg-muxed mp4 alone", async () => {
   const dir = scratch();
   const media = join(dir, "movie.mp4");
@@ -1774,14 +2005,19 @@ test("processFile leaves an ffmpeg-muxed mp4 alone", async () => {
   assertEquals((await processFile(media, context(tools))).status, "unchanged");
 });
 
-test("fileStateStore forgets entries recorded before the mkvmerge rewrite", async () => {
+test("fileStateStore forgets entries recorded before the interleave check", async () => {
   const path = join(scratch(), "state.jsonl");
   writeFileSync(
     path,
-    `${JSON.stringify({ path: "/tv/old.mkv", size: 10, mtimeMs: 5 })}\n`,
+    [
+      JSON.stringify({ path: "/tv/old.mkv", size: 10, mtimeMs: 5 }),
+      JSON.stringify({ path: "/tv/v2.mkv", size: 10, mtimeMs: 5, version: 2 }),
+      "",
+    ].join("\n"),
   );
   const store = await fileStateStore(path);
   assertEquals(store.seen("/tv/old.mkv", 10, 5), false);
+  assertEquals(store.seen("/tv/v2.mkv", 10, 5), false);
   await store.record("/tv/new.mkv", 20, 7.9);
   assertEquals(store.seen("/tv/new.mkv", 20, 7), true);
   const reloaded = await fileStateStore(path);
