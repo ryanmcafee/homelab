@@ -183,6 +183,13 @@ GPU node's IP, LAN clients connect to it directly and Plex sees their real addre
 LoadBalancer Service, HTTPRoute and `plex-direct` TLSRoute keep serving remote access with the
 node IP as their endpoint. Cilium network policies do not apply to host-network pods.
 
+Remote clients still reach Plex through `envoy-external`, so Plex sees an Envoy pod address.
+Plex's LAN Networks (`LanNetworksBandwidth`) therefore must not contain the pod CIDR, or every
+remote client counts as `lan` and skips the remote quality limits. `PLEX_LAN_NETWORKS` sets it: an
+init container writes the value into `Preferences.xml` on every start, so a change in the Plex UI
+is reverted. LAN clients that use the internal Gateway connection (`PLEX_LAN_CONNECTION`) count
+as remote too; they normally connect to the node IP directly.
+
 ### Timeouts
 
 `ClientTrafficPolicy` sets a 600 s idle timeout on client connections and `BackendTrafficPolicy`

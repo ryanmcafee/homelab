@@ -3317,6 +3317,27 @@ spec:
           registry: index.docker.io
           repository: plexinc/pms-docker
           tag: 1.43.6.11212-fa660d0cd
+        initContainer:
+          script: |-
+            #!/bin/sh
+            set -eu
+            prefs="/config/Library/Application Support/Plex Media Server/Preferences.xml"
+            want="198.51.100.0/25,198.51.100.128/25"
+            if [ ! -s "$prefs" ]; then
+              echo "no Preferences.xml yet; LanNetworksBandwidth is set on the next start"
+              exit 0
+            fi
+            if grep -q 'LanNetworksBandwidth="' "$prefs"; then
+              updated=$(sed -E "s#LanNetworksBandwidth=\"[^\"]*\"#LanNetworksBandwidth=\"$want\"#" "$prefs")
+            else
+              updated=$(sed -E "s#<Preferences #<Preferences LanNetworksBandwidth=\"$want\" #" "$prefs")
+            fi
+            case "$updated" in
+              *"LanNetworksBandwidth=\"$want\""*) ;;
+              *) echo "could not set LanNetworksBandwidth in $prefs" >&2; exit 1 ;;
+            esac
+            printf '%s\n' "$updated" > "$prefs"
+            echo "LanNetworksBandwidth=$want"
         extraEnv:
           ADVERTISE_IP: https://plex.replaceme-domain.com:443,https://198-51-100-101.0123456789abcdef0123456789abcdef.plex.direct:443
           CHANGE_CONFIG_DIR_OWNERSHIP: "false"

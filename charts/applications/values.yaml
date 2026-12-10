@@ -116,6 +116,9 @@ plex:
   # 1Password item for the claim token (plex-config child chart); empty renders none
   onePasswordItemPath: ""
 
+  # CIDRs Plex treats as LAN; PLEX_LAN_NETWORKS wins at render time, empty leaves Plex's setting alone.
+  lanNetworks: ""
+
   # Official Plex helm chart
   # https://github.com/plexinc/pms-docker/tree/master/charts/plex-media-server
   chart:
