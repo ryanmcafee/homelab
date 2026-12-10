@@ -233,6 +233,22 @@ Remote access needs a dedicated tailnet endpoint with tag-scoped authorization, 
 separately; re-enabling the shared internal route instead is a board decision, not a default, and
 would need this section and both rules changed with it.
 
+## State directory permissions
+
+From release 2026.12 the gateway refuses to start (exit code 78, "No safe directory is available")
+when a state, cache or temp directory is writable by group or others and has no sticky bit. The
+operator mounts the `data` PVC at `~/.openclaw` (volume root) and `~/.local`, `~/.cache`,
+`~/.config` (subPaths) and runs the pod with `fsGroup: 1000`, so on every mount the kubelet makes
+each directory of that volume setgid and group-writable again. The chart therefore adds one init
+container, `fix-state-perms` (values `stateDirs`), which runs after the operator's own init
+containers on every start. It chowns those directories plus `~/.openclaw/tmp` to uid 1000, sets
+them to `0700`, and strips group/other write from the nested directories uid 1000 already owns.
+The root of a fresh volume belongs to root, which uid 1000 cannot chmod, so the container runs as
+uid 0 with only `CHOWN` and `FOWNER` added, a read-only root filesystem and no privilege escalation;
+the namespace's `baseline` Pod Security level admits that. It refuses a symlinked directory and
+touches no file. `openclaw-state-perms` (level 0) fails a 2026.12+ Instance that renders without
+an init container on the `data` volume.
+
 ## Controller RBAC scope
 
 The operator Application sets `watchNamespaces: [openclaw]`. This is not cosmetic: with the list

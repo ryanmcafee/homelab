@@ -206,6 +206,46 @@ test_instance_routed_to_tailnet_gateway_passes if {
 	count(deny) == 0 with input as routed_instance("envoy-tailnet")
 }
 
+tagged_instance(tag, init) := object.union(default_instance, {"spec": object.union(
+	default_instance.spec,
+	{"image": {"repository": "ghcr.io/openclaw/openclaw", "tag": tag}, "initContainers": init},
+)})
+
+state_perms_init := [{
+	"name": "fix-state-perms",
+	"volumeMounts": [{"name": "data", "mountPath": "/data"}],
+}]
+
+test_state_perms_new_release_without_init_fails if {
+	some m in deny with input as tagged_instance("2026.12.7", [])
+	startswith(m, "[openclaw-state-perms]")
+}
+
+test_state_perms_later_year_without_init_fails if {
+	some m in deny with input as tagged_instance("2027.1.0", [])
+	startswith(m, "[openclaw-state-perms]")
+}
+
+# An init container that never touches the data volume cannot fix its modes.
+test_state_perms_unrelated_init_fails if {
+	init := [{"name": "other", "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}]}]
+	some m in deny with input as tagged_instance("2026.12.7", init)
+	startswith(m, "[openclaw-state-perms]")
+}
+
+test_state_perms_new_release_with_init_passes if {
+	count(deny) == 0 with input as tagged_instance("2026.12.7", state_perms_init)
+}
+
+test_state_perms_old_release_without_init_passes if {
+	count(deny) == 0 with input as tagged_instance("2026.9.6", [])
+}
+
+# A tag that is not a calendar release is not something the rule can judge.
+test_state_perms_non_calendar_tag_ignored if {
+	count(deny) == 0 with input as tagged_instance("main", [])
+}
+
 instance_app(route) := {
 	"apiVersion": "argoproj.io/v1alpha1",
 	"kind": "Application",

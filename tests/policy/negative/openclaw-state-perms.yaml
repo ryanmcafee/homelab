@@ -1,0 +1,13 @@
+# expect: openclaw-state-perms
+# The Instance that crash-looped with exit 78 after the 2026.12.7 bump: a release
+# that refuses group-writable state directories, and nothing that makes the
+# fsGroup-managed data volume private before the gateway starts.
+apiVersion: openclaw.rocks/v1alpha1
+kind: OpenClawInstance
+metadata:
+  name: openclaw
+  namespace: openclaw
+spec:
+  image:
+    repository: ghcr.io/openclaw/openclaw
+    tag: "2026.12.7"

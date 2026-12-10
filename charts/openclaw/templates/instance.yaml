@@ -12,6 +12,50 @@ spec:
   image:
     repository: {{ .Values.image.repository }}
     tag: {{ .Values.image.tag | quote }}
+  {{- with .Values.stateDirs }}
+  {{- if .enabled }}
+  # Runs after the operator's init containers, on every start: fsGroup makes the
+  # data volume group-writable on each mount, and OpenClaw 2026.12+ exits 78 on
+  # a group-writable state directory (values.yaml stateDirs).
+  initContainers:
+    - name: fix-state-perms
+      image: {{ $.Values.image.repository }}:{{ $.Values.image.tag }}
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          for d in {{ range .dirs }}{{ . | squote }} {{ end }}; do
+            p="/data/$d"
+            if [ -L "$p" ]; then echo "refusing symlink $p" >&2; exit 1; fi
+            mkdir -p "$p"
+            chown {{ .owner.uid }}:{{ .owner.gid }} "$p"
+            chmod {{ .mode }} "$p"
+          done
+          find /data -xdev -type d -user {{ .owner.uid }} -perm /022 -exec chmod go-w {} + \
+            || echo "warning: some nested directories kept group/other write" >&2
+          ls -ld{{ range .dirs }} {{ printf "/data/%s" . | squote }}{{ end }}
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        runAsNonRoot: false
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+          add:
+            - CHOWN
+            - FOWNER
+        seccompProfile:
+          type: RuntimeDefault
+      volumeMounts:
+        - name: data
+          mountPath: /data
+      resources:
+        {{- toYaml .resources | nindent 8 }}
+  {{- end }}
+  {{- end }}
   {{- $secretKeys := list }}
   {{- if .Values.adapters.apiKeys.anthropic.enabled }}
   {{- $secretKeys = append $secretKeys "ANTHROPIC_API_KEY" }}

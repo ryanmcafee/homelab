@@ -1,12 +1,31 @@
 # What charts/openclaw renders with its committed values, plus the anthropic
 # API-key toggle on: exactly one extra variable, wired the same way, and a
-# provider allowlist that only names variables the Instance declares.
+# provider allowlist that only names variables the Instance declares. On a 2026.12
+# release it carries the init container that makes the data volume's state
+# directories private (openclaw-state-perms).
 apiVersion: openclaw.rocks/v1alpha1
 kind: OpenClawInstance
 metadata:
   name: openclaw
   namespace: openclaw
 spec:
+  image:
+    repository: ghcr.io/openclaw/openclaw
+    tag: "2026.12.7"
+  initContainers:
+    - name: fix-state-perms
+      image: ghcr.io/openclaw/openclaw:2026.12.7
+      command: ["sh", "-c", "chmod 0700 /data"]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
   env:
     - name: ANTHROPIC_API_KEY
       valueFrom:
