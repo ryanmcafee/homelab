@@ -202,6 +202,7 @@ const ISO_639_1: Record<string, string> = {
 
 const DEFAULT_SUBTITLE_LANGUAGES = "eng,und";
 const FFMPEG_MUXED = "ffmpeg-muxed";
+const FLUSH_INTERVAL_MS = 2_000;
 // Entries without this version predate the mkvmerge rewrite, so their files are probed again.
 const STATE_VERSION = 2;
 
@@ -1536,6 +1537,56 @@ async function replaceOriginal(
   await rename(lock, media);
 }
 
+/** fdatasync through a second descriptor; a file the writer has not created yet is skipped. */
+export async function datasyncPath(path: string): Promise<void> {
+  const handle = await open(path, "r").catch((error: unknown) => {
+    if (isRecord(error) && error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (handle === null) return;
+  try {
+    await handle.datasync();
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Flushes `path` every `intervalMs` while `work` writes it: NFS pages a remux
+ * leaves dirty fill the job's memory cgroup faster than reclaim frees them.
+ */
+export async function flushWhile<T>(
+  path: string,
+  work: () => Promise<T>,
+  log: Logger,
+  intervalMs = FLUSH_INTERVAL_MS,
+  sync: (path: string) => Promise<void> = datasyncPath,
+): Promise<T> {
+  let syncing = false;
+  let warned = false;
+  const timer = setInterval(() => {
+    if (syncing) return;
+    syncing = true;
+    sync(path)
+      .catch((error: unknown) => {
+        if (warned) return;
+        warned = true;
+        log("warn", "flushing the remux output failed", {
+          path,
+          error: errorMessage(error),
+        });
+      })
+      .finally(() => {
+        syncing = false;
+      });
+  }, intervalMs);
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 async function remuxMatroska(
   media: string,
   lock: string,
@@ -1550,9 +1601,14 @@ async function remuxMatroska(
     audio.action === "add-ac3" && audio.encode ? ac3TempPathFor(media) : null;
   try {
     if (encoded !== null && audio.action === "add-ac3") {
-      await ctx.tools.ffmpeg(
-        [...ac3EncodeArgs(media, encoded, audio), ...extraOutputs],
-        timeoutMs,
+      await flushWhile(
+        encoded,
+        () =>
+          ctx.tools.ffmpeg(
+            [...ac3EncodeArgs(media, encoded, audio), ...extraOutputs],
+            timeoutMs,
+          ),
+        ctx.log,
       );
     } else if (extraOutputs.length > 0) {
       await ctx.tools.ffmpeg(
@@ -1560,9 +1616,14 @@ async function remuxMatroska(
         timeoutMs,
       );
     }
-    await ctx.tools.mkvmerge(
-      buildMkvmergeArgs(media, lock, tracks, plan, encoded),
-      timeoutMs,
+    await flushWhile(
+      lock,
+      () =>
+        ctx.tools.mkvmerge(
+          buildMkvmergeArgs(media, lock, tracks, plan, encoded),
+          timeoutMs,
+        ),
+      ctx.log,
     );
   } finally {
     if (encoded !== null) await rm(encoded, { force: true });
@@ -1702,12 +1763,17 @@ export async function processFile(
         timeoutMs,
       );
     } else if (remuxing) {
-      await ctx.tools.ffmpeg(
-        [
-          ...buildRemuxArgs(media, lock, probe, plan, container),
-          ...extraOutputs,
-        ],
-        timeoutMs,
+      await flushWhile(
+        lock,
+        () =>
+          ctx.tools.ffmpeg(
+            [
+              ...buildRemuxArgs(media, lock, probe, plan, container),
+              ...extraOutputs,
+            ],
+            timeoutMs,
+          ),
+        ctx.log,
       );
     } else if (extraOutputs.length > 0) {
       await ctx.tools.ffmpeg(

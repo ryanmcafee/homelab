@@ -46,6 +46,8 @@ import {
   normalizeLanguage,
   parseLdd,
   fileStateStore,
+  datasyncPath,
+  flushWhile,
   isFfmpegMatroska,
   parseMkvIdentity,
   parseProbe,
@@ -1785,6 +1787,63 @@ test("fileStateStore forgets entries recorded before the mkvmerge rewrite", asyn
   const reloaded = await fileStateStore(path);
   assertEquals(reloaded.seen("/tv/new.mkv", 20, 7), true);
   assertEquals(reloaded.seen("/tv/old.mkv", 10, 5), false);
+});
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("flushWhile syncs the output while the writer runs and stops after", async () => {
+  const synced: string[] = [];
+  const result = await flushWhile(
+    "/movies/.a.mkv.remux.tmp.mkv",
+    async () => {
+      await pause(60);
+      return "done";
+    },
+    silent,
+    5,
+    async (path) => {
+      synced.push(path);
+    },
+  );
+  assertEquals(result, "done");
+  assert(synced.length >= 3, `synced ${synced.length} times`);
+  assertEquals(new Set(synced).size, 1);
+  const after = synced.length;
+  await pause(30);
+  assertEquals(synced.length, after);
+});
+
+test("flushWhile rethrows the writer failure and logs a sync failure once", async () => {
+  const warnings: string[] = [];
+  let failure = "";
+  try {
+    await flushWhile(
+      "/tv/.e.mkv.remux.tmp.mkv",
+      async () => {
+        await pause(40);
+        throw new Error("mkvmerge exited 2");
+      },
+      (level, msg) => {
+        if (level === "warn") warnings.push(msg);
+      },
+      5,
+      async () => {
+        throw new Error("EIO");
+      },
+    );
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
+  }
+  assertEquals(failure, "mkvmerge exited 2");
+  assertEquals(warnings, ["flushing the remux output failed"]);
+});
+
+test("datasyncPath flushes an existing file and ignores one not yet created", async () => {
+  const dir = scratch();
+  const path = join(dir, "out.mkv");
+  await datasyncPath(path);
+  writeFileSync(path, "partial remux");
+  await datasyncPath(path);
 });
 
 test("processFile skips a file the state store already recorded", async () => {
