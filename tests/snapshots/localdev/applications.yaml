@@ -859,7 +859,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://bazarr.media.svc.cluster.local:6767/"
@@ -910,7 +910,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://flaresolverr.media.svc.cluster.local:8191/"
@@ -961,7 +961,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://lazylibrarian.media.svc.cluster.local:5299/"
@@ -1012,7 +1012,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://litellm-gateway.litellm.svc.cluster.local:4000/health/readiness"
@@ -1063,7 +1063,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://nzbget.media.svc.cluster.local:10057/"
@@ -1114,7 +1114,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://openclaw.openclaw.svc.cluster.local:18789/healthz"
@@ -1165,7 +1165,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://paperclip.paperclip.svc.cluster.local:3100/api/health"
@@ -1216,7 +1216,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://plex-plex-media-server.media.svc.cluster.local:32400/identity"
@@ -1267,7 +1267,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://prowlarr.media.svc.cluster.local:9696/ping"
@@ -1318,7 +1318,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://radarr.media.svc.cluster.local:7878/ping"
@@ -1369,7 +1369,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://sonarr.media.svc.cluster.local:8989/ping"
@@ -1420,7 +1420,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: curl
-          image: curlimages/curl:8.23.0
+          image: curlimages/curl:8.24.0
           env:
             - name: URL
               value: "http://tautulli.media.svc.cluster.local:8181/status"

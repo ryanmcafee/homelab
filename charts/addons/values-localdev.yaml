@@ -37,7 +37,7 @@ global:
 
   # Images shared by the chart's own templates (PostSync smoke Jobs).
   images:
-    curl: "8.23.0"
+    curl: "8.24.0"
 
   # iSCSI target portal handed to the *-config child charts (grafana-config,
   # prometheus-config) through the parent Application's helm.valuesObject.
