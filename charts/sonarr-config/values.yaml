@@ -111,10 +111,10 @@ sizePolicy:
   # Report the changes and write nothing.
   dryRun: false
   # Sonarr's GB (1024^3 bytes).
-  maxEpisodeGB: 10
-  # Per minute of episode runtime, so season packs are capped too; 170 keeps
+  maxEpisodeGB: 8
+  # Per minute of episode runtime, so season packs are capped too; 136 keeps
   # a 60-minute episode within maxEpisodeGB.
-  maxMbPerMinute: 170
+  maxMbPerMinute: 136
   format:
     name: Oversize
     score: -10000

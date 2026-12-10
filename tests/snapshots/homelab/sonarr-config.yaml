@@ -10516,9 +10516,9 @@ spec:
                 - name: DRY_RUN
                   value: "false"
                 - name: MAX_EPISODE_GB
-                  value: "10"
+                  value: "8"
                 - name: MAX_MB_PER_MINUTE
-                  value: "170"
+                  value: "136"
                 - name: OVERSIZE_FORMAT_NAME
                   value: "Oversize"
                 - name: OVERSIZE_FORMAT_SCORE
