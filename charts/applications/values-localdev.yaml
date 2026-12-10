@@ -1689,7 +1689,7 @@ bazarr:
   chart:
     name: bazarr
     repo: oci.trueforge.org/truecharts
-    version: "24.1.0"
+    version: "27.1.0"
 
   # Handed verbatim to the upstream chart (spec.source.helm.values), in the
   # TrueCharts common-library layout (compare the sonarr block).
