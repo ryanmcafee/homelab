@@ -147,6 +147,43 @@ resources:
     cpu: "2"
     memory: 4Gi
 
+# Private state directories (spec.initContainers, fix-state-perms). From 2026.12
+# OpenClaw exits 78 when a state, cache or temp directory is writable by group
+# or others without a sticky bit. The operator mounts the `data` PVC at
+# ~/.openclaw (volume root) and ~/.local, ~/.cache, ~/.config (subPaths), and
+# runs the pod with fsGroup 1000, so on every mount the kubelet makes each
+# directory of the volume setgid and group-writable again — the fix therefore
+# runs on every start, after the operator's own init containers. The volume
+# root of a fresh filesystem is owned by root, which uid 1000 cannot chmod, so
+# the container runs as root with only CHOWN and FOWNER (allowed by the
+# namespace's baseline Pod Security level): it hands the listed directories to
+# runAsUser, sets `mode` on them, and strips group/other write from the other
+# directories runAsUser already owns. Nothing is recursive through symlinks and
+# no file is touched. tests/policy/openclaw.rego (openclaw-state-perms) fails a
+# 2026.12+ Instance that renders without it.
+stateDirs:
+  enabled: true
+  # Directories relative to the data volume root (".": ~/.openclaw); created
+  # when missing. tmp is ~/.openclaw/tmp, the state fallback.
+  dirs:
+    - "."
+    - .local
+    - .cache
+    - .config
+    - tmp
+  mode: "0700"
+  # The operator's pod securityContext runAsUser/runAsGroup.
+  owner:
+    uid: 1000
+    gid: 1000
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 200m
+      memory: 64Mi
+
 # Extra environment for the agent container, appended after the credential
 # variables. Never put a credential here; it would be committed in plain text.
 extraEnv: []

@@ -13,6 +13,51 @@ spec:
   image:
     repository: ghcr.io/openclaw/openclaw
     tag: "2026.12.7"
+  # Runs after the operator's init containers, on every start: fsGroup makes the
+  # data volume group-writable on each mount, and OpenClaw 2026.12+ exits 78 on
+  # a group-writable state directory (values.yaml stateDirs).
+  initContainers:
+    - name: fix-state-perms
+      image: ghcr.io/openclaw/openclaw:2026.12.7
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          for d in '.' '.local' '.cache' '.config' 'tmp' ; do
+            p="/data/$d"
+            if [ -L "$p" ]; then echo "refusing symlink $p" >&2; exit 1; fi
+            mkdir -p "$p"
+            chown 1000:1000 "$p"
+            chmod 0700 "$p"
+          done
+          find /data -xdev -type d -user 1000 -perm /022 -exec chmod go-w {} + \
+            || echo "warning: some nested directories kept group/other write" >&2
+          ls -ld '/data/.' '/data/.local' '/data/.cache' '/data/.config' '/data/tmp'
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        runAsNonRoot: false
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+          add:
+            - CHOWN
+            - FOWNER
+        seccompProfile:
+          type: RuntimeDefault
+      volumeMounts:
+        - name: data
+          mountPath: /data
+      resources:
+        limits:
+          cpu: 200m
+          memory: 64Mi
+        requests:
+          cpu: 10m
+          memory: 16Mi
   # Optional keys of the credentials Secret (the enabled per-provider API keys,
   # then extraSecretEnv) followed by extraEnv. Named one by one on purpose: a
   # whole-Secret reference would inject every key, including the ones no toggle

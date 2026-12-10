@@ -166,3 +166,32 @@ deny contains msg if {
 	object.get(object.get(route, "gateway", {}), "name", "") == lib.gateway_internal
 	msg := sprintf("[openclaw-shared-route] %s: inline values route.enabled attaches to the shared %s Gateway, which serves the LAN as well as the tailnet; OpenClaw's exposure requirement is tailnet-only", [lib.id(input), lib.gateway_internal])
 }
+
+# openclaw-state-perms: from release 2026.12 OpenClaw refuses to start (exit 78)
+# when its state, cache or temp directory is writable by group or others without
+# a sticky bit. The operator mounts the `data` PVC at ~/.openclaw, ~/.local,
+# ~/.cache and ~/.config under fsGroup 1000, and the kubelet makes every
+# directory of that volume setgid and group-writable on each mount, so an
+# Instance on such a tag needs an init container that works on the `data` volume
+# (charts/openclaw stateDirs) or the gateway crash-loops.
+state_perms_min_release := 202612
+
+# image_release maps a calendar tag (2026.12.7) to 202612; undefined otherwise.
+image_release(tag) := (to_number(m[1]) * 100) + to_number(m[2]) if {
+	m := regex.find_all_string_submatch_n(`^v?([0-9]{4})\.([0-9]{1,2})(\.|$)`, tag, 1)[0]
+}
+
+deny contains msg if {
+	is_instance
+	not lib.is_exempt(input, "openclaw-state-perms")
+	tag := object.get(input, ["spec", "image", "tag"], "")
+	image_release(tag) >= state_perms_min_release
+	not init_mounts_data
+	msg := sprintf("[openclaw-state-perms] %s: image tag %s refuses group-writable state directories, and no spec.initContainers entry mounts the data volume to make them private (charts/openclaw stateDirs)", [lib.id(input), tag])
+}
+
+init_mounts_data if {
+	some container in object.get(input, ["spec", "initContainers"], [])
+	some mount in object.get(container, "volumeMounts", [])
+	object.get(mount, "name", "") == "data"
+}

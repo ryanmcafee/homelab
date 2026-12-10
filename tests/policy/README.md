@@ -16,6 +16,7 @@ route and hostname object in the GitOps repo. Evaluated by `internal/verify.Poli
 | `workflows-auth.rego` | `workflows-auth`: authentication on routed Argo Workflows Applications. |
 | `workflows-metrics.rego` | `workflows-metrics`: scrape transport of a ServiceMonitor-scraped Argo Workflows controller. |
 | `grafana-sidecar-reload.rego` | `grafana-sidecar-reload`: no provisioning-reload POSTs from the kube-prometheus-stack Grafana dashboard sidecar. |
+| `openclaw.rego` | `openclaw-operator-scope`, `openclaw-envfrom`, `openclaw-dead-credential`, `openclaw-credential-ref`, `openclaw-provider-unwired`, `openclaw-shared-route`, `openclaw-state-perms` (`docs/apps/openclaw.md`). |
 | `secret.rego` | `inline-secret`. |
 | `hostname.rego` | `hostname-domain`, plus the domain-missing safety net. |
 | `*_test.rego` | Rego unit tests (`conftest verify -p tests/policy`). |

@@ -208,6 +208,7 @@ const ALL_RULE_IDS = [
   "openclaw-dead-credential",
   "openclaw-credential-ref",
   "openclaw-provider-unwired",
+  "openclaw-state-perms",
 ];
 
 // ============================================================================
