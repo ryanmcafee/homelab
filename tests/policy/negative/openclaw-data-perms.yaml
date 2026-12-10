@@ -1,0 +1,17 @@
+# expect: openclaw-data-perms
+# An Instance without the fix-data-perms init container. On a storage class that
+# honours fsGroup the data volume is group-writable, and OpenClaw 2026.12.7+
+# exits 78 ("No safe directory is available").
+apiVersion: openclaw.rocks/v1alpha1
+kind: OpenClawInstance
+metadata:
+  name: openclaw
+  namespace: openclaw
+spec:
+  env:
+    - name: ANTHROPIC_OAUTH_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: openclaw-api-keys
+          key: ANTHROPIC_OAUTH_TOKEN
+          optional: true

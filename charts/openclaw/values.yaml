@@ -94,6 +94,45 @@ persistence:
   size: 10Gi
   storageClass: ""
 
+# OpenClaw 2026.12.7 and later exit 78 (EX_CONFIG, "No safe directory is
+# available") when a state, cache or log directory is writable by group or
+# others and has no sticky bit. The operator's pod securityContext sets
+# fsGroup 1000, and on a storage class that honours fsGroup (democratic-csi in
+# homelab) the kubelet makes the whole data PVC group-writable (g+rwX, setgid).
+# Kind's local-path ignores fsGroup, so level 2 does not reproduce this.
+#
+# fix-data-perms is an init container that runs as the OpenClaw user after the
+# kubelet's fsGroup pass (and after the operator's own init containers): it
+# removes group/other write from every directory uid 1000 owns on the PVC and
+# makes .openclaw/tmp sticky. The PVC root itself belongs to root on a fresh
+# ext4 volume and cannot be changed without root, which this does not add;
+# OpenClaw falls back from it to .openclaw/tmp. fsGroupChangePolicy
+# OnRootMismatch then stops the kubelet re-walking the volume on every mount.
+# Disabling it requires a reason, rendered as the openclaw-data-perms policy
+# exemption (tests/policy/openclaw.rego).
+dataPermissions:
+  enabled: true
+  disabledReason: ""
+  fsGroupChangePolicy: OnRootMismatch
+  # The operator's name for the data PVC volume in the StatefulSet; it mounts
+  # here at the same root as its own init containers (/data).
+  volumeName: data
+  # Under /data. The main container sees .openclaw at the root and the rest as
+  # sub-path mounts of the same volume (/home/openclaw/.cache, ...).
+  privateDirs:
+    - .cache
+    - .config
+    - .local
+  stickyDirs:
+    - tmp
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      cpu: 500m
+      memory: 64Mi
+
 service:
   type: ClusterIP
 
