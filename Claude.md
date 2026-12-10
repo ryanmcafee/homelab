@@ -318,8 +318,10 @@ images:
   paperclip: "2026.1207.0"
   # OpenClaw agent image (charts/openclaw). The CRD rejects an Instance without a tag
   # or digest, and the registry publishes release tags without the leading "v".
+  # 2026.12.7+ exits 78 when a state, cache or tmp dir is group/world-writable without
+  # the sticky bit, which the operator's fsGroup makes the PVC; held in renovate.json5.
   # renovate: datasource=docker depName=ghcr.io/openclaw/openclaw
-  openclaw: "2026.12.7"
+  openclaw: "2026.9.6"
   # Runtime of the paperclip agent health exporter (charts/paperclip files/paperclip-exporter.ts).
   # renovate: datasource=docker depName=oven/bun
   bun: "1.4.5-alpine"

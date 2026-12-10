@@ -303,6 +303,13 @@
       allowedVersions: '<0.7.0',
     },
     {
+      // OpenClaw 2026.12.7+ refuses group-writable state dirs without the sticky bit, which fsGroup makes the PVC; lift once charts/openclaw makes the state dirs private and smoke-openclaw passes on Kind.
+      matchPackageNames: [
+        'ghcr.io/openclaw/openclaw',
+      ],
+      allowedVersions: '<2026.12.7',
+    },
+    {
       // TrueCharts releases from these versions on require Kubernetes 1.33+ (Chart.yaml kubeVersion); lift once the cluster runs it.
       matchPackageNames: [
         'oci.trueforge.org/truecharts/flaresolverr',
