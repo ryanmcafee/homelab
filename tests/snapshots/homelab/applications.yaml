@@ -4032,7 +4032,7 @@ spec:
   source:
     repoURL: ghcr.io/renovatebot/charts
     chart: renovate
-    targetRevision: 47.22.5
+    targetRevision: 47.23.3
     helm:
       releaseName: renovate
       values: |
