@@ -27,6 +27,15 @@ dependencies beyond ffmpeg/ffprobe that have the ac3 encoder and mkvmerge; tests
    containers are still remuxed by ffmpeg. A Matroska file whose `mkvmerge -J` writing application
    is `Lavf` (an earlier run of this script, or a release muxed by ffmpeg) is rewritten by mkvmerge
    even when nothing else changes; it logs `remuxed` with reason `ffmpeg-muxed`.
+   The added AC3 always reaches mkvmerge as its own input (a copied AC3 is first extracted to a
+   hidden `.<name>.audio.tmp.mka`): mkvmerge keeps one input's packet order but interleaves
+   separate inputs by timestamp. Files whose AC3 came from the old ffmpeg encode-and-copy pass
+   kept it up to 254 s behind the video it plays with. LG webOS reads the file in order with a
+   small buffer and goes silent once it runs out of AC3 (Notting Hill cut out at 32 s); Xbox and
+   Plex Web buffer more and hide it. Every remux is rejected when an audio packet sits more than
+   2 s behind the video before it in the file (ffprobe packet order). A file whose added AC3
+   (default, titled `Dolby Digital ...`, ahead of other audio) trails further has that track
+   extracted and muxed back in, reason `audio-interleave`; that scan reads the whole file once.
 3. **Subtitles.** Text tracks (subrip, ass/ssa, mov_text, webvtt) and EIA-608 closed captions in
    the video stream become sidecars named for Plex: `<base>.<lang>[.forced][.sdh].srt`, `und` when
    the language is unknown, captions as `eng.sdh`. An identical existing sidecar is left alone; a
@@ -217,8 +226,8 @@ OpenSubtitles' daily download limit paces this: weeks for the whole library on a
 direct-playing a normalized 2160p HEVC release with E-AC-3 5.1 default audio through the gateway
 lost sound, while untouched releases played for hours. The suite builds a file of that shape, runs
 the real `processFile`, then checks it as a direct-play client meets it: mkvmerge as the writer, no
-CRC-32 in the top-level elements (ffmpeg adds one to each), a default duration on every audio track, a default AC3 first, continuous AC3 timestamps, clean
-decode, and HTTP playback that drops every response and resumes with `Range` (the pattern in the
+CRC-32 in the top-level elements (ffmpeg adds one to each), a default duration on every audio track, a default AC3 first, continuous AC3 timestamps, audio
+interleaved with the video in file order, clean decode, and HTTP playback that drops every response and resumes with `Range` (the pattern in the
 gateway logs) without silence. A second case remuxes the same file the old way (ffmpeg) and proves
 the checks reject it. The TV's decoder cannot run here, so playing the file on the TV is the final
 check. To check a real file:

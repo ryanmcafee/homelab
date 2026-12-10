@@ -9,8 +9,9 @@
  * playback over HTTP that drops the connection and resumes with Range.
  *
  * The decoder in the TV cannot run here, so the suite asserts the structure
- * that separates the ffmpeg mux from the mkvmerge one, and proves the checker
- * rejects the old ffmpeg remux of the same input.
+ * that separates the ffmpeg mux from the mkvmerge one, checks the audio is
+ * interleaved with the video in file order, and proves the checker rejects
+ * the old ffmpeg remux of the same input.
  *
  *   bun test scripts/media-normalize_scenario_test.ts
  *   MEDIA_SCENARIO_FILE=/path/movie.mkv bun test scripts/media-normalize_scenario_test.ts
@@ -34,6 +35,7 @@ import { assert, assertEquals } from "./lib/assert.ts";
 
 const TIMEOUT_MS = 300_000;
 const AC3_FRAME_SECONDS = 0.032;
+const MAX_LAG_SECONDS = 2;
 
 const encoders = (() => {
   if (!Bun.which("ffmpeg")) return "";
@@ -284,6 +286,10 @@ async function directPlayProblems(path: string): Promise<string[]> {
   ]);
   if (decode.trim())
     problems.push(`default audio decode errors: ${decode.trim()}`);
+  const lag = await systemTools("ffmpeg", "ffprobe").audioLag(path);
+  if (lag > MAX_LAG_SECONDS) {
+    problems.push(`audio trails video by ${lag} s in file order`);
+  }
   return problems;
 }
 
