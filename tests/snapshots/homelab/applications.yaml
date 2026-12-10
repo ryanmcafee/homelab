@@ -3322,7 +3322,7 @@ spec:
             #!/bin/sh
             set -eu
             prefs="/config/Library/Application Support/Plex Media Server/Preferences.xml"
-            want="192.0.2.0/24,198.51.100.0/24"
+            want="198.51.100.0/25,198.51.100.128/25"
             if [ ! -s "$prefs" ]; then
               echo "no Preferences.xml yet; LanNetworksBandwidth is set on the next start"
               exit 0
