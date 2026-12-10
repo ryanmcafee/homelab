@@ -27,14 +27,15 @@ dependencies beyond ffmpeg/ffprobe that have the ac3 encoder and mkvmerge; tests
    containers are still remuxed by ffmpeg. A Matroska file whose `mkvmerge -J` writing application
    is `Lavf` (an earlier run of this script, or a release muxed by ffmpeg) is rewritten by mkvmerge
    even when nothing else changes; it logs `remuxed` with reason `ffmpeg-muxed`.
-   mkvmerge reads each input separately: the original with `--no-audio`, its audio tracks copied
-   first to a hidden `.<name>.audio.tmp.mka`, then the AC3. Given the same file twice, or one
-   file holding all the audio, it wrote the AC3 up to 254 s behind the video it plays with. LG
-   webOS reads the file in order with a small buffer and goes silent once it runs out of AC3
-   (Notting Hill cut out at 32 s); Xbox and Plex Web buffer more and hide it. Every remux must keep
-   each audio packet within 2 s of the video before it in the file (ffprobe packet order), or it is
-   rejected. A file whose added AC3 (default, titled `Dolby Digital ...`, ahead of other audio)
-   trails further is rebuilt with reason `audio-interleave`.
+   The added AC3 always reaches mkvmerge as its own input (a copied AC3 is first extracted to a
+   hidden `.<name>.audio.tmp.mka`): mkvmerge keeps one input's packet order but interleaves
+   separate inputs by timestamp. Files whose AC3 came from the old ffmpeg encode-and-copy pass
+   kept it up to 254 s behind the video it plays with. LG webOS reads the file in order with a
+   small buffer and goes silent once it runs out of AC3 (Notting Hill cut out at 32 s); Xbox and
+   Plex Web buffer more and hide it. Every remux is rejected when an audio packet sits more than
+   2 s behind the video before it in the file (ffprobe packet order). A file whose added AC3
+   (default, titled `Dolby Digital ...`, ahead of other audio) trails further has that track
+   extracted and muxed back in, reason `audio-interleave`; that scan reads the whole file once.
 3. **Subtitles.** Text tracks (subrip, ass/ssa, mov_text, webvtt) and EIA-608 closed captions in
    the video stream become sidecars named for Plex: `<base>.<lang>[.forced][.sdh].srt`, `und` when
    the language is unknown, captions as `eng.sdh`. An identical existing sidecar is left alone; a
