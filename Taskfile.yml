@@ -102,6 +102,12 @@ tasks:
     cmds:
       - bun test {{.CLI_ARGS | default "scripts"}}
 
+  test:media-scenario:
+    desc: Recreate the LG audio-loss report against media-normalize (MEDIA_SCENARIO_FILE=<mkv> also checks a real file)
+    deps: [bun:install]
+    cmds:
+      - bun test scripts/media-normalize_scenario_test.ts
+
   triage-agent:install:
     desc: Install the triage agent dependencies pinned in triage-agent/bun.lock
     internal: true
