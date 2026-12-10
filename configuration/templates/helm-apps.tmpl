@@ -266,6 +266,9 @@ plex:
     PLEX_GID: "{{ .Values.MEDIA_APP_GID.Value }}"
     CHANGE_CONFIG_DIR_OWNERSHIP: "false"
 
+  # LanNetworksBandwidth, written by an init container on every start; empty leaves Plex's setting alone.
+  lanNetworks: "{{ with .Values.PLEX_LAN_NETWORKS.Value }}{{ . }}{{ end }}"
+
   # PostSync smoke hook (charts/applications/templates/_smoke.tpl): curl the in-cluster
   # Service after sync; expect lists the accepted HTTP codes.
   smoke:

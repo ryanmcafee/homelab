@@ -74,6 +74,12 @@ spec:
           {{- toYaml .Values.plex.image | nindent 10 }}
         {{- end }}
 
+        {{- with .Values.plex.lanNetworks }}
+        initContainer:
+          script: |-
+            {{- include "homelab.plexLanNetworksScript" . | nindent 12 }}
+        {{- end }}
+
         {{- if .Values.plex.extraEnv }}
         extraEnv:
           {{- toYaml .Values.plex.extraEnv | nindent 10 }}
