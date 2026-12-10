@@ -261,18 +261,11 @@ async function rangeReplay(path: string, cutBytes: number) {
       } finally {
         closeSync(fd);
       }
-      const body = new ReadableStream({
-        start(controller) {
-          controller.enqueue(chunk);
-          controller.close();
-        },
-      });
-      return new Response(body, {
-        status: match ? 206 : 200,
+      return new Response(chunk, {
+        status: 206,
         headers: {
           "accept-ranges": "bytes",
-          "content-length": String(size - start),
-          "content-range": `bytes ${start}-${size - 1}/${size}`,
+          "content-range": `bytes ${start}-${start + chunk.length - 1}/${size}`,
         },
       });
     },
