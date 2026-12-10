@@ -1030,6 +1030,10 @@ kube-prometheus-stack:
       limits:
         cpu: {{ if $localdev }}200m{{ else }}500m{{ end }}
         memory: {{ if $localdev }}768Mi{{ else }}1Gi{{ end }}
+
+    # Stop the dashboard sidecar's 30 s provisioning-reload POST; Grafana 13.3
+    # leaks a goroutine per call (docs/project_notes/bugs.md, 2026-12-02).
+    sidecarSkipReload: true
 {{- if not $localdev }}
 
     sidecarResources:
