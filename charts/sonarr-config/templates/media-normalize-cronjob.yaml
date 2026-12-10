@@ -76,6 +76,55 @@ spec:
                 limits:
                   cpu: 200m
                   memory: 64Mi
+            - name: bun-musl
+              image: "{{ .bunMuslImage.repository }}:{{ .bunMuslImage.tag }}"
+              imagePullPolicy: {{ .bunMuslImage.pullPolicy }}
+              command: ["cp", "/usr/local/bin/bun", "/opt/bun/bun-musl"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: bun
+                  mountPath: /opt/bun
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 64Mi
+            # mkvmerge writes the Matroska remux; bundled with its musl loader so the ffmpeg image can run it.
+            - name: mkvmerge
+              image: "{{ .mkvtoolnixImage.repository }}:{{ .mkvtoolnixImage.tag }}"
+              imagePullPolicy: {{ .mkvtoolnixImage.pullPolicy }}
+              command:
+                - /opt/bun/bun-musl
+                - /scripts/media-normalize.ts
+                - --bundle-mkvmerge
+                - /opt/bun/mkvtoolnix
+              env:
+                - name: BUN_RUNTIME_TRANSPILER_CACHE_PATH
+                  value: "0"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: bun
+                  mountPath: /opt/bun
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
           containers:
             - name: normalize
               image: "{{ .image.repository }}:{{ .image.tag }}"
@@ -114,6 +163,10 @@ spec:
                       name: {{ $sweep.apiKeySecret.name | quote }}
                       key: {{ $sweep.apiKeySecret.key | quote }}
                 {{- end }}
+                - name: MKVMERGE
+                  value: /opt/bun/mkvtoolnix/bin/mkvmerge
+                - name: MKVMERGE_LIBRARY_PATH
+                  value: /opt/bun/mkvtoolnix/lib
                 - name: HOME
                   value: /tmp
                 - name: BUN_RUNTIME_TRANSPILER_CACHE_PATH
@@ -139,7 +192,7 @@ spec:
           volumes:
             - name: bun
               emptyDir:
-                sizeLimit: 256Mi
+                sizeLimit: 512Mi
             - name: script
               configMap:
                 name: {{ $name }}

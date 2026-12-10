@@ -161,6 +161,9 @@ images:
   # ffmpeg with the ac3 encoder for media-normalize.ts: the backfill image, bundled into NZBGet, Sonarr and Radarr.
   # renovate: datasource=docker depName=linuxserver/ffmpeg
   ffmpeg: "9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702"
+  # mkvmerge for media-normalize's Matroska remux; the init container bundles it with its musl loader.
+  # renovate: datasource=docker depName=jlesage/mkvtoolnix
+  mkvtoolnix: "v26.12.1@sha256:57529d5a3e66d9bfad73351fe36c68e949de2066ee9d40dd1d9f08e46ea484a4"
   # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql
   cloudnative-pg-postgresql: "18.6"
   # renovate: datasource=docker depName=clickhouse/clickhouse-server

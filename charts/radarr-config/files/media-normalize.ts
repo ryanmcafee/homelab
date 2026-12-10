@@ -4,8 +4,8 @@
  *
  * Makes every movie and episode direct-play on clients that cannot pass DTS
  * or TrueHD through (docs/runbooks/media-normalize.md). Runs from a ConfigMap
- * with no dependencies beyond Bun and an ffmpeg/ffprobe that has the ac3
- * encoder; the chart copies are identical.
+ * with no dependencies beyond Bun, an ffmpeg/ffprobe that has the ac3
+ * encoder and mkvmerge; the chart copies are identical.
  *
  * Per file:
  * 1. Audio: when the default (else first) audio track is not ac3, encodes the
@@ -14,6 +14,9 @@
  *    audio track. Every original track follows, no longer default; video,
  *    subtitles, attachments, chapters and metadata are copied. The container
  *    and file name never change (mkv, mp4/m4v/mov, avi, ts); others are skipped.
+ *    Matroska is written by mkvmerge (ffmpeg only encodes the AC3 to a hidden
+ *    `.<name>.ac3.tmp.mka`): some players, LG webOS among them, lose audio on
+ *    ffmpeg-muxed Matroska. Other containers are remuxed by ffmpeg.
  * 2. Safety: the remux goes to a hidden `.<name>.remux.tmp.<ext>` in the same
  *    directory (also the per-file lock), is verified with ffprobe (duration
  *    within 0.5 s, identical video, audio count +1 with a default ac3 first,
@@ -44,6 +47,7 @@
  *   bun media-normalize.ts --queue PATH...       queue files and start --drain (Bazarr post-processing)
  *   bun media-normalize.ts --bundle-ffmpeg DIR   copy ffmpeg, ffprobe, their libraries and
  *                                               loader into DIR/bin and DIR/lib (init container)
+ *   bun media-normalize.ts --bundle-mkvmerge DIR the same for mkvmerge (glibc or musl loader)
  *
  * Environment (flags override):
  *   DRY_RUN                 true: plan and report only (--dry-run)
@@ -55,6 +59,8 @@
  *   STATE_FILE              JSONL of processed files (path, size, mtime); resumes a walk
  *   FFMPEG, FFPROBE         binaries (default ffmpeg, ffprobe on PATH)
  *   FFMPEG_LIBRARY_PATH     run both through the ld-linux loader in this directory (a bundle's lib)
+ *   MKVMERGE                binary (default mkvmerge on PATH)
+ *   MKVMERGE_LIBRARY_PATH   run it through the ld-linux or ld-musl loader in this directory
  *   MEDIA_NORMALIZE_CATEGORIES  NZBGet categories to normalize (NZBPO_CATEGORIES wins); default all
  *   FFMPEG_TIMEOUT_MINUTES  per ffmpeg run (default 240)
  *   PLEX_URL, PLEX_TOKEN    Plex sessions and folder refresh (optional)
@@ -275,6 +281,8 @@ export interface FileResult {
 export interface Tools {
   probe(path: string): Promise<Probe>;
   ffmpeg(args: string[], timeoutMs?: number): Promise<void>;
+  mkvTracks(path: string): Promise<MkvTrack[]>;
+  mkvmerge(args: string[], timeoutMs?: number): Promise<void>;
 }
 
 export interface StateStore {
@@ -300,10 +308,13 @@ export interface RunConfig {
   drain: boolean;
   queue: boolean;
   bundleDir: string;
+  bundleMkvmergeDir: string;
   stateFile: string;
   ffmpeg: string;
   ffprobe: string;
   ffmpegLibraryPath: string;
+  mkvmerge: string;
+  mkvmergeLibraryPath: string;
   ffmpegTimeoutMinutes: number;
   plexUrl: string;
   plexToken: string;
@@ -659,6 +670,128 @@ export function buildRemuxArgs(
   return args;
 }
 
+export interface MkvTrack {
+  id: number;
+  type: string;
+}
+
+export function parseMkvTracks(json: unknown): MkvTrack[] {
+  const tracks =
+    isRecord(json) && Array.isArray(json.tracks) ? json.tracks : [];
+  return tracks.filter(isRecord).map((t) => ({
+    id: typeof t.id === "number" ? t.id : -1,
+    type: text(t.type),
+  }));
+}
+
+export function ac3TempPathFor(mediaPath: string): string {
+  return join(dirname(mediaPath), `.${basename(mediaPath)}.ac3.tmp.mka`);
+}
+
+export function ac3EncodeArgs(
+  input: string,
+  output: string,
+  plan: Extract<AudioPlan, { action: "add-ac3" }>,
+): string[] {
+  return [
+    ...FFMPEG_HEAD,
+    "-i",
+    input,
+    "-map",
+    `0:a:${plan.sourceAudioIndex}`,
+    "-map_metadata",
+    "-1",
+    "-map_chapters",
+    "-1",
+    "-c:a",
+    "ac3",
+    "-b:a",
+    plan.bitrate,
+    "-ac",
+    `${plan.channels}`,
+    "-ar",
+    "48000",
+    "-f",
+    "matroska",
+    output,
+  ];
+}
+
+/** Input 0 is the original; input 1 is the encoded `ac3` file, else the original's AC3 track. */
+export function buildMkvmergeArgs(
+  input: string,
+  output: string,
+  tracks: MkvTrack[],
+  plan: RemuxPlan,
+  ac3: string | null,
+): string[] {
+  const ofKind = (type: string) => tracks.filter((t) => t.type === type);
+  const video = ofKind("video");
+  const audio = ofKind("audio");
+  const subtitles = ofKind("subtitles");
+  const kept = plan.subtitles.keep.map((index) => {
+    const track = subtitles[index];
+    if (!track) throw new Error(`mkvmerge sees no subtitle track ${index}`);
+    return track;
+  });
+  const args = ["--output", output];
+  for (const track of audio) {
+    if (plan.audio.action === "add-ac3")
+      args.push("--default-track-flag", `${track.id}:0`);
+  }
+  if (kept.length === 0 && subtitles.length > 0) args.push("--no-subtitles");
+  else if (kept.length < subtitles.length) {
+    args.push("--subtitle-tracks", kept.map((t) => t.id).join(","));
+  }
+  for (const track of kept) {
+    args.push(
+      "--default-track-flag",
+      `${track.id}:0`,
+      "--forced-display-flag",
+      `${track.id}:0`,
+    );
+  }
+  args.push(input);
+  const order = video.map((t) => `0:${t.id}`);
+  if (plan.audio.action === "add-ac3") {
+    const source = audio[plan.audio.sourceAudioIndex];
+    if (!source) {
+      throw new Error(
+        `mkvmerge sees no audio track ${plan.audio.sourceAudioIndex}`,
+      );
+    }
+    const id = ac3 === null ? source.id : 0;
+    args.push(
+      "--no-chapters",
+      "--no-attachments",
+      "--no-global-tags",
+      "--no-track-tags",
+    );
+    if (ac3 === null) {
+      args.push(
+        "--no-video",
+        "--no-subtitles",
+        "--no-buttons",
+        "--audio-tracks",
+        `${id}`,
+      );
+    }
+    args.push(
+      "--language",
+      `${id}:${plan.audio.language}`,
+      "--track-name",
+      `${id}:${plan.audio.title}`,
+      "--default-track-flag",
+      `${id}:1`,
+      ac3 ?? input,
+    );
+    order.push(`1:${id}`);
+  }
+  order.push(...audio.map((t) => `0:${t.id}`), ...kept.map((t) => `0:${t.id}`));
+  args.push("--track-order", order.join(","));
+  return args;
+}
+
 const close = (a: number | null, b: number | null) =>
   a === null || b === null || Math.abs(a - b) <= DURATION_TOLERANCE_SECONDS;
 
@@ -849,6 +982,7 @@ const HELP = `Usage: bun media-normalize.ts [--dry-run] [--concurrency N] [--min
        bun media-normalize.ts --drain
        bun media-normalize.ts --queue PATH...
        bun media-normalize.ts --bundle-ffmpeg DIR
+       bun media-normalize.ts --bundle-mkvmerge DIR
 
 Adds a default AC3 track in front of non-AC3 default audio (originals kept)
 and extracts text subtitles and closed captions to Plex-named .srt sidecars.
@@ -919,6 +1053,7 @@ export function readRunConfig(
     drain,
     queue,
     bundleDir: flags.get("bundle-ffmpeg") ?? "",
+    bundleMkvmergeDir: flags.get("bundle-mkvmerge") ?? "",
     paths,
     concurrency: Math.max(1, concurrency),
     minAgeMinutes: positive(
@@ -940,6 +1075,8 @@ export function readRunConfig(
     ffmpeg: env.FFMPEG || "ffmpeg",
     ffprobe: env.FFPROBE || "ffprobe",
     ffmpegLibraryPath: env.FFMPEG_LIBRARY_PATH ?? "",
+    mkvmerge: env.MKVMERGE || "mkvmerge",
+    mkvmergeLibraryPath: env.MKVMERGE_LIBRARY_PATH ?? "",
     ffmpegTimeoutMinutes: positive(
       env.FFMPEG_TIMEOUT_MINUTES,
       240,
@@ -958,12 +1095,13 @@ export function readRunConfig(
 }
 
 export const loaderIn = (files: string[]): string | null =>
-  files.find((name) => /^ld-linux.*\.so(\.\d+)*$/.test(name)) ?? null;
+  files.find((name) => /^ld-(linux|musl).*\.so(\.\d+)*$/.test(name)) ?? null;
 
 function toolCommand(binary: string, libraryPath: string): string[] {
   if (!libraryPath) return [binary];
   const loader = loaderIn(readdirSync(libraryPath));
-  if (!loader) throw new Error(`no ld-linux loader in ${libraryPath}`);
+  if (!loader)
+    throw new Error(`no ld-linux or ld-musl loader in ${libraryPath}`);
   return [join(libraryPath, loader), "--library-path", libraryPath, binary];
 }
 
@@ -981,19 +1119,24 @@ export function parseLdd(output: string): LddResult {
       libraries.push({ name: linked[1], path: linked[2] });
       continue;
     }
-    const direct = line.match(/^\s*(\/\S*ld-linux\S*)\s+\(/);
+    const direct = line.match(/^\s*(\/\S*ld-(?:linux|musl)\S*)\s+\(/);
     if (direct) loader = direct[1];
   }
   return { libraries, loader };
 }
 
-async function bundleFfmpeg(dir: string, log: Logger): Promise<number> {
+async function bundleTools(
+  dir: string,
+  tools: string[],
+  check: (bin: string, lib: string) => Promise<void>,
+  log: Logger,
+): Promise<number> {
   try {
     const bin = join(dir, "bin");
     const lib = join(dir, "lib");
     await mkdir(bin, { recursive: true });
     await mkdir(lib, { recursive: true });
-    for (const tool of ["ffmpeg", "ffprobe"]) {
+    for (const tool of tools) {
       const path = Bun.which(tool);
       if (!path) throw new Error(`${tool} is not on PATH`);
       const ldd = await run(["ldd", path], 60_000);
@@ -1008,24 +1151,53 @@ async function bundleFfmpeg(dir: string, log: Logger): Promise<number> {
       await chmod(join(bin, tool), 0o755);
     }
     await chmod(join(lib, loaderIn(readdirSync(lib)) ?? ""), 0o755);
-    const check = await run(
-      [...toolCommand(join(bin, "ffmpeg"), lib), "-hide_banner", "-encoders"],
-      60_000,
-    );
-    if (check.code !== 0 || !check.stdout.includes(" ac3 ")) {
-      throw new Error(
-        `bundled ffmpeg has no ac3 encoder: ${tail(check.stderr)}`,
-      );
-    }
-    log("info", "bundled ffmpeg and ffprobe", { dir });
+    await check(bin, lib);
+    log("info", `bundled ${tools.join(" and ")}`, { dir });
   } catch (error) {
-    log("error", "ffmpeg bundle failed; normalizing is disabled in this pod", {
-      dir,
-      error: errorMessage(error),
-    });
+    log(
+      "error",
+      `${tools[0]} bundle failed; normalizing is disabled in this pod`,
+      { dir, error: errorMessage(error) },
+    );
   }
   return 0;
 }
+
+const bundleFfmpeg = (dir: string, log: Logger) =>
+  bundleTools(
+    dir,
+    ["ffmpeg", "ffprobe"],
+    async (bin, lib) => {
+      const check = await run(
+        [...toolCommand(join(bin, "ffmpeg"), lib), "-hide_banner", "-encoders"],
+        60_000,
+      );
+      if (check.code !== 0 || !check.stdout.includes(" ac3 ")) {
+        throw new Error(
+          `bundled ffmpeg has no ac3 encoder: ${tail(check.stderr)}`,
+        );
+      }
+    },
+    log,
+  );
+
+const bundleMkvmerge = (dir: string, log: Logger) =>
+  bundleTools(
+    dir,
+    ["mkvmerge"],
+    async (bin, lib) => {
+      const check = await run(
+        [...toolCommand(join(bin, "mkvmerge"), lib), "--version"],
+        60_000,
+      );
+      if (check.code !== 0) {
+        throw new Error(
+          `bundled mkvmerge does not run: ${tail(check.stderr || check.stdout)}`,
+        );
+      }
+    },
+    log,
+  );
 
 async function run(
   command: string[],
@@ -1056,8 +1228,30 @@ export function systemTools(
   ffprobe: string,
   libraryPath = "",
   defaultTimeoutMs = 4 * 3600 * 1000,
+  mkvmerge = "mkvmerge",
+  mkvmergeLibraryPath = "",
 ): Tools {
+  const runMkvmerge = async (args: string[], timeoutMs: number) => {
+    const result = await run(
+      [...toolCommand(mkvmerge, mkvmergeLibraryPath), ...args],
+      timeoutMs,
+    );
+    if (result.code > 1) {
+      throw new Error(
+        `mkvmerge exited ${result.code}: ${tail(result.stdout || result.stderr)}`,
+      );
+    }
+    return result.stdout;
+  };
   return {
+    async mkvTracks(path) {
+      return parseMkvTracks(
+        JSON.parse(await runMkvmerge(["-J", path], 600_000)),
+      );
+    },
+    async mkvmerge(args, timeoutMs = defaultTimeoutMs) {
+      await runMkvmerge(args, timeoutMs);
+    },
     async probe(path) {
       const result = await run(
         [
@@ -1318,6 +1512,39 @@ async function replaceOriginal(
   await rename(lock, media);
 }
 
+async function remuxMatroska(
+  media: string,
+  lock: string,
+  plan: RemuxPlan,
+  extraOutputs: string[],
+  ctx: RunContext,
+  timeoutMs: number,
+): Promise<void> {
+  const tracks = await ctx.tools.mkvTracks(media);
+  const audio = plan.audio;
+  const encoded =
+    audio.action === "add-ac3" && audio.encode ? ac3TempPathFor(media) : null;
+  try {
+    if (encoded !== null && audio.action === "add-ac3") {
+      await ctx.tools.ffmpeg(
+        [...ac3EncodeArgs(media, encoded, audio), ...extraOutputs],
+        timeoutMs,
+      );
+    } else if (extraOutputs.length > 0) {
+      await ctx.tools.ffmpeg(
+        [...FFMPEG_HEAD, "-i", media, ...extraOutputs],
+        timeoutMs,
+      );
+    }
+    await ctx.tools.mkvmerge(
+      buildMkvmergeArgs(media, lock, tracks, plan, encoded),
+      timeoutMs,
+    );
+  } finally {
+    if (encoded !== null) await rm(encoded, { force: true });
+  }
+}
+
 const imageState = (plan: SubtitleTrackPlan): ImageSubtitleState | undefined =>
   plan.imageTracks > 0
     ? {
@@ -1433,7 +1660,9 @@ export async function processFile(
     };
     const remuxing = needsRemux(plan);
     const extraOutputs = extractFirst ? [] : subtitleOutputArgs(streamOutputs);
-    if (remuxing) {
+    if (remuxing && container === "matroska") {
+      await remuxMatroska(media, lock, plan, extraOutputs, ctx, timeoutMs);
+    } else if (remuxing) {
       await ctx.tools.ffmpeg(
         [
           ...buildRemuxArgs(media, lock, probe, plan, container),
@@ -1886,6 +2115,8 @@ export function buildContext(
       config.ffprobe,
       config.ffmpegLibraryPath,
       config.ffmpegTimeoutMinutes * 60_000,
+      config.mkvmerge,
+      config.mkvmergeLibraryPath,
     ),
     async isBusy(path) {
       if (plex) {
@@ -2195,6 +2426,9 @@ export async function main(
       return await enqueue(entries, config, log);
     }
     if (config.bundleDir) return await bundleFfmpeg(config.bundleDir, log);
+    if (config.bundleMkvmergeDir) {
+      return await bundleMkvmerge(config.bundleMkvmergeDir, log);
+    }
     if (config.paths.length === 0)
       throw new Error("no PATH given (see --help)");
     return await backfill(config, log, http);

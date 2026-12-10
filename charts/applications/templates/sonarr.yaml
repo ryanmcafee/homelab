@@ -55,6 +55,10 @@ spec:
             tag: {{ .Values.global.images.ffmpeg | quote }}
           bunImage:
             tag: {{ .Values.global.images.bunGlibc | quote }}
+          bunMuslImage:
+            tag: {{ .Values.global.images.bun | quote }}
+          mkvtoolnixImage:
+            tag: {{ .Values.global.images.mkvtoolnix | quote }}
           library:
             type: {{ $tv.type | default "emptyDir" | quote }}
             server: {{ $tv.server | default "" | quote }}
@@ -124,7 +128,7 @@ spec:
         TZ: {{ .Values.sonarr.TZ | quote }}
         {{- end }}
 
-        {{- range $key := list "bunGlibcImage" "ffmpegImage" }}
+        {{- range $key := list "bunGlibcImage" "ffmpegImage" "bunMuslImage" "mkvtoolnixImage" }}
         {{- with get $.Values.sonarr $key }}
         {{ $key }}:
           {{- toYaml . | nindent 10 }}

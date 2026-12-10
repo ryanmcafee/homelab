@@ -195,8 +195,14 @@ jobs:
       - name: ArgoCD health Lua fixtures
         run: task test:health
 
-      - name: ffmpeg for the media-normalize real-file tests
-        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+      - name: ffmpeg and mkvmerge for the media-normalize real-file and scenario tests
+        run: |
+          missing=()
+          command -v ffmpeg || missing+=(ffmpeg)
+          command -v mkvmerge || missing+=(mkvtoolnix)
+          if [ ${#missing[@]} -gt 0 ]; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends "${missing[@]}"
+          fi
 
       # Every script in scripts/ is TypeScript run by Bun and is the automation
       # this repo runs; a formatting or type error there breaks a task, not a
