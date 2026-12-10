@@ -636,6 +636,8 @@ spec:
                     FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
                     FFPROBE: /opt/media-tools/bin/ffprobe
                     MEDIA_NORMALIZE_CATEGORIES: movies,tv
+                    MKVMERGE: /opt/media-tools/mkvtoolnix/bin/mkvmerge
+                    MKVMERGE_LIBRARY_PATH: /opt/media-tools/mkvtoolnix/lib
                   resources:
                     limits:
                       cpu: 1000m
@@ -660,6 +662,14 @@ spec:
                   enabled: true
                   imageSelector: bunGlibcImage
                   type: init
+                install-bun-musl:
+                  command:
+                  - cp
+                  - /usr/local/bin/bun
+                  - /opt/media-tools/bun-musl
+                  enabled: true
+                  imageSelector: bunMuslImage
+                  type: init
                 install-ffmpeg:
                   command:
                   - /opt/media-tools/bun
@@ -670,6 +680,17 @@ spec:
                   env:
                     BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
                   imageSelector: ffmpegImage
+                  type: init
+                install-mkvmerge:
+                  command:
+                  - /opt/media-tools/bun-musl
+                  - /scripts/media-normalize.ts
+                  - --bundle-mkvmerge
+                  - /opt/media-tools/mkvtoolnix
+                  enabled: false
+                  env:
+                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+                  imageSelector: mkvtoolnixImage
                   type: init
         persistence:
           config:
@@ -689,6 +710,9 @@ spec:
                 install-ffmpeg:
                   mountPath: /scripts
                   readOnly: true
+                install-mkvmerge:
+                  mountPath: /scripts
+                  readOnly: true
                 main:
                   mountPath: /config/scripts/MediaNormalize
                   readOnly: true
@@ -700,7 +724,11 @@ spec:
               main:
                 install-bun:
                   mountPath: /opt/media-tools
+                install-bun-musl:
+                  mountPath: /opt/media-tools
                 install-ffmpeg:
+                  mountPath: /opt/media-tools
+                install-mkvmerge:
                   mountPath: /opt/media-tools
                 main:
                   mountPath: /opt/media-tools
@@ -741,6 +769,14 @@ spec:
           pullPolicy: IfNotPresent
           repository: linuxserver/ffmpeg
           tag: 9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702
+        bunMuslImage:
+          pullPolicy: IfNotPresent
+          repository: oven/bun
+          tag: 1.4.5-alpine
+        mkvtoolnixImage:
+          pullPolicy: IfNotPresent
+          repository: jlesage/mkvtoolnix
+          tag: v26.12.1@sha256:57529d5a3e66d9bfad73351fe36c68e949de2066ee9d40dd1d9f08e46ea484a4
         securityContext:
           container:
             runAsGroup: 100
@@ -916,6 +952,8 @@ spec:
                     FFMPEG: /opt/media-tools/bin/ffmpeg
                     FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
                     FFPROBE: /opt/media-tools/bin/ffprobe
+                    MKVMERGE: /opt/media-tools/mkvtoolnix/bin/mkvmerge
+                    MKVMERGE_LIBRARY_PATH: /opt/media-tools/mkvtoolnix/lib
                     PATH: /opt/media-tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
                     PLEX_TOKEN_FILE: /plex/plex-token
                     PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
@@ -935,6 +973,14 @@ spec:
                   enabled: true
                   imageSelector: bunGlibcImage
                   type: init
+                install-bun-musl:
+                  command:
+                  - cp
+                  - /usr/local/bin/bun
+                  - /opt/media-tools/bun-musl
+                  enabled: true
+                  imageSelector: bunMuslImage
+                  type: init
                 install-ffmpeg:
                   command:
                   - /opt/media-tools/bun
@@ -945,6 +991,17 @@ spec:
                   env:
                     BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
                   imageSelector: ffmpegImage
+                  type: init
+                install-mkvmerge:
+                  command:
+                  - /opt/media-tools/bun-musl
+                  - /scripts/media-normalize.ts
+                  - --bundle-mkvmerge
+                  - /opt/media-tools/mkvtoolnix
+                  enabled: false
+                  env:
+                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+                  imageSelector: mkvtoolnixImage
                   type: init
         persistence:
           config:
@@ -965,6 +1022,9 @@ spec:
                 install-ffmpeg:
                   mountPath: /scripts
                   readOnly: true
+                install-mkvmerge:
+                  mountPath: /scripts
+                  readOnly: true
                 main:
                   mountPath: /media-normalize
                   readOnly: true
@@ -976,7 +1036,11 @@ spec:
               main:
                 install-bun:
                   mountPath: /opt/media-tools
+                install-bun-musl:
+                  mountPath: /opt/media-tools
                 install-ffmpeg:
+                  mountPath: /opt/media-tools
+                install-mkvmerge:
                   mountPath: /opt/media-tools
                 main:
                   mountPath: /opt/media-tools
@@ -1022,6 +1086,14 @@ spec:
           pullPolicy: IfNotPresent
           repository: linuxserver/ffmpeg
           tag: 9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702
+        bunMuslImage:
+          pullPolicy: IfNotPresent
+          repository: oven/bun
+          tag: 1.4.5-alpine
+        mkvtoolnixImage:
+          pullPolicy: IfNotPresent
+          repository: jlesage/mkvtoolnix
+          tag: v26.12.1@sha256:57529d5a3e66d9bfad73351fe36c68e949de2066ee9d40dd1d9f08e46ea484a4
         securityContext:
           container:
             runAsGroup: 100
@@ -1100,6 +1172,8 @@ spec:
                     FFMPEG: /opt/media-tools/bin/ffmpeg
                     FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
                     FFPROBE: /opt/media-tools/bin/ffprobe
+                    MKVMERGE: /opt/media-tools/mkvtoolnix/bin/mkvmerge
+                    MKVMERGE_LIBRARY_PATH: /opt/media-tools/mkvtoolnix/lib
                     PATH: /opt/media-tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
                     PLEX_TOKEN_FILE: /plex/plex-token
                     PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
@@ -1119,6 +1193,14 @@ spec:
                   enabled: true
                   imageSelector: bunGlibcImage
                   type: init
+                install-bun-musl:
+                  command:
+                  - cp
+                  - /usr/local/bin/bun
+                  - /opt/media-tools/bun-musl
+                  enabled: true
+                  imageSelector: bunMuslImage
+                  type: init
                 install-ffmpeg:
                   command:
                   - /opt/media-tools/bun
@@ -1129,6 +1211,17 @@ spec:
                   env:
                     BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
                   imageSelector: ffmpegImage
+                  type: init
+                install-mkvmerge:
+                  command:
+                  - /opt/media-tools/bun-musl
+                  - /scripts/media-normalize.ts
+                  - --bundle-mkvmerge
+                  - /opt/media-tools/mkvtoolnix
+                  enabled: false
+                  env:
+                    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+                  imageSelector: mkvtoolnixImage
                   type: init
         persistence:
           config:
@@ -1149,6 +1242,9 @@ spec:
                 install-ffmpeg:
                   mountPath: /scripts
                   readOnly: true
+                install-mkvmerge:
+                  mountPath: /scripts
+                  readOnly: true
                 main:
                   mountPath: /media-normalize
                   readOnly: true
@@ -1160,7 +1256,11 @@ spec:
               main:
                 install-bun:
                   mountPath: /opt/media-tools
+                install-bun-musl:
+                  mountPath: /opt/media-tools
                 install-ffmpeg:
+                  mountPath: /opt/media-tools
+                install-mkvmerge:
                   mountPath: /opt/media-tools
                 main:
                   mountPath: /opt/media-tools
@@ -1206,6 +1306,14 @@ spec:
           pullPolicy: IfNotPresent
           repository: linuxserver/ffmpeg
           tag: 9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702
+        bunMuslImage:
+          pullPolicy: IfNotPresent
+          repository: oven/bun
+          tag: 1.4.5-alpine
+        mkvtoolnixImage:
+          pullPolicy: IfNotPresent
+          repository: jlesage/mkvtoolnix
+          tag: v26.12.1@sha256:57529d5a3e66d9bfad73351fe36c68e949de2066ee9d40dd1d9f08e46ea484a4
         securityContext:
           container:
             runAsGroup: 100

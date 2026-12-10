@@ -109,7 +109,7 @@ spec:
         TZ: {{ .Values.nzbget.TZ | quote }}
         {{- end }}
 
-        {{- range $key := list "sevenZipImage" "bunGlibcImage" "ffmpegImage" }}
+        {{- range $key := list "sevenZipImage" "bunGlibcImage" "ffmpegImage" "bunMuslImage" "mkvtoolnixImage" }}
         {{- with get $.Values.nzbget $key }}
         {{ $key }}:
           {{- toYaml . | nindent 10 }}

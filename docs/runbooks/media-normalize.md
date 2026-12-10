@@ -4,8 +4,9 @@ Plex for Xbox cannot pass DTS or TrueHD through the TV's ARC, so Plex transcodes
 subtitle request restarts the transcode session and stalls playback. A file whose default audio is
 AC3 and whose subtitles are external `.srt` files direct-plays. Script:
 `charts/{sonarr,radarr}-config/files/media-normalize.ts` (identical copies, Bun with no
-dependencies beyond ffmpeg/ffprobe that have the ac3 encoder; tests in
-`scripts/media-normalize_test.ts`).
+dependencies beyond ffmpeg/ffprobe that have the ac3 encoder and mkvmerge; tests in
+`scripts/media-normalize_test.ts`, the LG audio-loss scenario in
+`scripts/media-normalize_scenario_test.ts`, `task test:media-scenario`).
 
 ## What it does to one file
 
@@ -19,6 +20,13 @@ dependencies beyond ffmpeg/ffprobe that have the ac3 encoder; tests in
 2. **Container.** Kept as is, so the path Sonarr, Radarr and Plex know never changes: mkv
    (matroska), mp4/m4v (mp4), mov, avi, ts all hold AC3. webm, wmv, m2ts, mpg, flv, vob and iso are
    reported as `unsupported-container` and skipped. mp4/mov data streams (timecode) are dropped.
+   Matroska is written by mkvmerge: ffmpeg only encodes the AC3 into a hidden
+   `.<name>.ac3.tmp.mka`, and mkvmerge muxes it in front of the original tracks. An LG webOS TV
+   lost sound on ffmpeg-muxed Matroska (December 2026, see Scenario test); ffmpeg drops the
+   original audio tracks' default duration and writes every audio frame as its own block. Other
+   containers are still remuxed by ffmpeg. A Matroska file whose `mkvmerge -J` writing application
+   is `Lavf` (an earlier run of this script, or a release muxed by ffmpeg) is rewritten by mkvmerge
+   even when nothing else changes; it logs `remuxed` with reason `ffmpeg-muxed`.
 3. **Subtitles.** Text tracks (subrip, ass/ssa, mov_text, webvtt) and EIA-608 closed captions in
    the video stream become sidecars named for Plex: `<base>.<lang>[.forced][.sdh].srt`, `und` when
    the language is unknown, captions as `eng.sdh`. An identical existing sidecar is left alone; a
@@ -75,10 +83,11 @@ stripped or strippable) and pending (waiting for a sidecar).
 | `DRY_RUN` / `--dry-run` | false | Probe and plan, write nothing |
 | `CONCURRENCY` / `--concurrency` | 2 | Files at once |
 | `MIN_AGE_MINUTES` / `--min-age-minutes` | 60 | Skip recently modified files |
-| `STATE_FILE` | unset | JSONL of finished files (path, size, mtime): a re-run skips them |
+| `STATE_FILE` | unset | JSONL of finished files (path, size, mtime, version): a re-run skips them; entries from an older version are probed again |
 | `EXCLUDE` | unset (`sample` in the backfill) | Comma-separated path substrings to skip, any case |
 | `SUBTITLE_LANGUAGES` | `eng,und` | Sidecar and image-strip languages (ISO 639-1 or -2); `all` for every language |
 | `FFMPEG`, `FFPROBE`, `FFMPEG_LIBRARY_PATH` | PATH | Binaries; with a library path both run through its `ld-linux-x86-64.so.2` |
+| `MKVMERGE`, `MKVMERGE_LIBRARY_PATH` | PATH | mkvmerge for Matroska; with a library path it runs through its `ld-linux` or `ld-musl` loader |
 | `PLEX_URL`, `PLEX_TOKEN` | unset | Session check and folder refresh |
 | `ARR_APP`, `ARR_URL`, `ARR_API_KEY` | unset | Queue check and rescan (`CONFIG_XML` for the key) |
 
@@ -146,8 +155,11 @@ and its sidecars. The extension (`manifest.json` + the script) is the ConfigMap
 container runs Ubuntu 24.04 and the ffmpeg image Ubuntu 26.04, so two init containers fill the
 `/opt/media-tools` emptyDir: `install-bun` copies the glibc Bun, and `install-ffmpeg` runs
 `media-normalize.ts --bundle-ffmpeg`, which copies ffmpeg, ffprobe, every library `ldd` lists and
-the image's own loader, then checks that the bundled ffmpeg has the ac3 encoder. A failed bundle
-logs an error and never blocks NZBGet's start. The release (`configuration/templates/helm-apps.tmpl`)
+the image's own loader, then checks that the bundled ffmpeg has the ac3 encoder. Two more do the
+same for mkvmerge from the Alpine `jlesage/mkvtoolnix` image: `install-bun-musl` copies the musl
+Bun from `oven/bun` (alpine), and `install-mkvmerge` runs `--bundle-mkvmerge
+/opt/media-tools/mkvtoolnix`, which copies mkvmerge, its libraries and `ld-musl` and runs
+`mkvmerge --version` through them. A failed bundle logs an error and never blocks NZBGet's start. The release (`configuration/templates/helm-apps.tmpl`)
 passes `-o Extensions=MediaNormalize -o ShellOverride=.ts=/opt/media-tools/bun`, so `nzbget.conf` on
 the PVC is not edited; setting other extensions in the UI is overridden on restart. Only categories
 in `MEDIA_NORMALIZE_CATEGORIES` (`movies,tv`) are processed, and the extension always reports
@@ -157,6 +169,7 @@ hook or the backfill. Previews do not deploy `nzbget-config`: the mount is optio
 
 ```bash
 kubectl -n media logs deploy/nzbget -c nzbget-init-install-ffmpeg     # "bundled ffmpeg and ffprobe"
+kubectl -n media logs deploy/nzbget -c nzbget-init-install-mkvmerge   # "bundled mkvmerge"
 kubectl -n media logs deploy/nzbget | rg 'Media Normalize'            # per-download results
 ```
 
@@ -165,7 +178,7 @@ kubectl -n media logs deploy/nzbget | rg 'Media Normalize'            # per-down
 Sonarr and Radarr run the same script as a Custom Script connection `Media Normalize` on import
 and upgrade, which catches files that bypassed NZBGet (manual imports, other clients, upgrades).
 Their releases mount `<app>-media-normalize` (the backfill's ConfigMap, mode 0755) at
-`/media-normalize`, put Bun on `PATH` from the same `install-bun`/`install-ffmpeg` init containers as
+`/media-normalize`, put Bun on `PATH` from the same `install-bun`/`install-ffmpeg`/`install-mkvmerge` init containers as
 NZBGet, and mount the `plex` Secret's `plex-token` at `/plex` (all optional, so previews and localdev
 start without them). The hook only queues the file in `/config/media-normalize/queue` and starts a
 detached `--drain` that processes the queue one file at a time, so an import never waits for a
@@ -194,3 +207,19 @@ runs `media-normalize.ts --queue` on each file it downloads a subtitle for, so a
 its image track as soon as its sidecar exists. A backfill run also finishes every pending file.
 OpenSubtitles' daily download limit paces this: weeks for the whole library on a free account
 (docs/apps/bazarr.md). The backfill itself downloads nothing, so it needs no rate limit.
+
+## Scenario test (LG audio loss)
+
+`scripts/media-normalize_scenario_test.ts` recreates the December 2026 report: an LG webOS TV
+direct-playing a normalized 2160p HEVC release with E-AC-3 5.1 default audio through the gateway
+lost sound, while untouched releases played for hours. The suite builds a file of that shape, runs
+the real `processFile`, then checks it as a direct-play client meets it: mkvmerge as the writer, no
+CRC-32 in the top-level elements (ffmpeg adds one to each), a default duration on every audio track, a default AC3 first, continuous AC3 timestamps, clean
+decode, and HTTP playback that drops every response and resumes with `Range` (the pattern in the
+gateway logs) without silence. A second case remuxes the same file the old way (ffmpeg) and proves
+the checks reject it. The TV's decoder cannot run here, so playing the file on the TV is the final
+check. To check a real file:
+
+```bash
+MEDIA_SCENARIO_FILE="/movies/Notting Hill (1999)/<file>.mkv" task test:media-scenario
+```

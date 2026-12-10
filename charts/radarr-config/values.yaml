@@ -241,6 +241,16 @@ mediaNormalize:
     repository: oven/bun
     tag: "1.4.5-slim"
     pullPolicy: IfNotPresent
+  # Musl Bun that runs the mkvmerge bundle inside the Alpine mkvtoolnix image; the parent passes versions.yaml images.bun.
+  bunMuslImage:
+    repository: oven/bun
+    tag: "1.4.2-alpine"
+    pullPolicy: IfNotPresent
+  # mkvmerge for the Matroska remux; the parent passes versions.yaml images.mkvtoolnix.
+  mkvtoolnixImage:
+    repository: jlesage/mkvtoolnix
+    tag: "v26.12.1"
+    pullPolicy: IfNotPresent
   resources:
     requests:
       cpu: 500m

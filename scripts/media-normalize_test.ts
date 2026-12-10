@@ -35,11 +35,19 @@ import {
   childEnv,
   containerFor,
   type FileResult,
+  type MkvTrack,
+  ac3EncodeArgs,
+  ac3TempPathFor,
+  buildMkvmergeArgs,
+  parseMkvTracks,
   hookTarget,
   loaderIn,
   main,
   normalizeLanguage,
   parseLdd,
+  fileStateStore,
+  isFfmpegMatroska,
+  parseMkvIdentity,
   parseProbe,
   planAudio,
   planSubtitles,
@@ -850,6 +858,185 @@ test("parseLdd lists linked libraries and the loader, skipping the vdso", () => 
   );
 });
 
+test("parseLdd reads a musl ldd, whose libc maps to the loader", () => {
+  const output = [
+    "\t/lib/ld-musl-x86_64.so.1 (0x7f00)",
+    "\tlibstdc++.so.6 => /usr/lib/libstdc++.so.6 (0x7f01)",
+    "\tlibc.musl-x86_64.so.1 => /lib/ld-musl-x86_64.so.1 (0x7f00)",
+  ].join("\n");
+  assertEquals(parseLdd(output), {
+    libraries: [
+      { name: "libstdc++.so.6", path: "/usr/lib/libstdc++.so.6" },
+      { name: "libc.musl-x86_64.so.1", path: "/lib/ld-musl-x86_64.so.1" },
+    ],
+    loader: "/lib/ld-musl-x86_64.so.1",
+  });
+  assertEquals(
+    loaderIn(["libstdc++.so.6", "ld-musl-x86_64.so.1"]),
+    "ld-musl-x86_64.so.1",
+  );
+});
+
+test("parseMkvTracks reads mkvmerge -J track ids and types", () => {
+  assertEquals(
+    parseMkvTracks({
+      container: { type: "Matroska" },
+      tracks: [
+        { id: 0, type: "video", codec: "HEVC" },
+        { id: 1, type: "audio", codec: "E-AC-3" },
+        { id: 2, type: "subtitles", codec: "SubRip/SRT" },
+      ],
+    }),
+    [
+      { id: 0, type: "video" },
+      { id: 1, type: "audio" },
+      { id: 2, type: "subtitles" },
+    ],
+  );
+  assertEquals(parseMkvTracks({}), []);
+});
+
+test("ac3EncodeArgs encodes only the source track, without metadata or chapters", () => {
+  const probe = probeOf([
+    video(),
+    stream({ codec: "aac", channels: 2 }),
+    stream({ codec: "eac3", channels: 6, isDefault: true }),
+  ]);
+  const args = ac3EncodeArgs(
+    "/in.mkv",
+    "/.in.mkv.ac3.tmp.mka",
+    addAc3(planAudio(probe)),
+  );
+  const joined = args.join(" ");
+  assert(joined.includes("-i /in.mkv -map 0:a:1 "), joined);
+  assert(joined.includes("-map_metadata -1 -map_chapters -1"), joined);
+  assert(joined.includes("-c:a ac3 -b:a 640k -ac 6 -ar 48000"), joined);
+  assertEquals(args.slice(-3), ["-f", "matroska", "/.in.mkv.ac3.tmp.mka"]);
+  assertEquals(ac3TempPathFor("/m/Film.mkv"), "/m/.Film.mkv.ac3.tmp.mka");
+});
+
+const mkvTracks = (types: string[]): MkvTrack[] =>
+  types.map((type, id) => ({ id, type }));
+
+test("buildMkvmergeArgs orders video, the new ac3, the originals, then subtitles", () => {
+  const probe = probeOf([
+    video(),
+    stream({ codec: "eac3", channels: 6, isDefault: true }),
+    stream({ codec: "aac", channels: 2 }),
+    stream({ type: "subtitle", codec: "subrip", forced: true }),
+  ]);
+  const plan = full(probe, planAudio(probe));
+  const args = buildMkvmergeArgs(
+    "/in.mkv",
+    "/out.mkv",
+    mkvTracks(["video", "audio", "audio", "subtitles"]),
+    plan,
+    "/in.ac3.mka",
+  );
+  assertEquals(args, [
+    "--output",
+    "/out.mkv",
+    "--default-track-flag",
+    "1:0",
+    "--default-track-flag",
+    "2:0",
+    "--default-track-flag",
+    "3:0",
+    "--forced-display-flag",
+    "3:0",
+    "/in.mkv",
+    "--no-chapters",
+    "--no-attachments",
+    "--no-global-tags",
+    "--no-track-tags",
+    "--language",
+    "0:eng",
+    "--track-name",
+    "0:Dolby Digital 5.1",
+    "--default-track-flag",
+    "0:1",
+    "/in.ac3.mka",
+    "--track-order",
+    "0:0,1:0,0:1,0:2,0:3",
+  ]);
+});
+
+test("buildMkvmergeArgs copies an existing ac3 from the original as the second input", () => {
+  const probe = probeOf([
+    video(),
+    stream({ codec: "aac", channels: 2, isDefault: true }),
+    stream({ codec: "ac3", channels: 6 }),
+  ]);
+  const plan = full(probe, planAudio(probe));
+  const joined = buildMkvmergeArgs(
+    "/in.mkv",
+    "/out.mkv",
+    mkvTracks(["video", "audio", "audio"]),
+    plan,
+    null,
+  ).join(" ");
+  assert(
+    joined.includes(
+      "--no-video --no-subtitles --no-buttons --audio-tracks 2 --language 2:eng",
+    ),
+    joined,
+  );
+  assert(
+    joined.includes(
+      "--default-track-flag 2:1 /in.mkv --track-order 0:0,1:2,0:1,0:2",
+    ),
+    joined,
+  );
+});
+
+test("buildMkvmergeArgs strips subtitles and clears their flags, leaving audio alone", () => {
+  const probe = imageSubs();
+  const plan = full(probe, planAudio(probe), new Set(["en"]));
+  const tracks = mkvTracksOf(probe);
+  const joined = buildMkvmergeArgs(
+    "/in.mkv",
+    "/out.mkv",
+    tracks,
+    plan,
+    null,
+  ).join(" ");
+  const subtitleIds = tracks
+    .filter((t) => t.type === "subtitles")
+    .map((t) => t.id);
+  const kept = plan.subtitles.keep.map((i) => subtitleIds[i]);
+  assert(joined.includes(`--subtitle-tracks ${kept.join(",")}`), joined);
+  for (const id of kept)
+    assert(joined.includes(`--forced-display-flag ${id}:0`), joined);
+  assert(!joined.includes("--default-track-flag 1:"), joined);
+  assert(!joined.includes(" 1:"), joined);
+  assert(
+    joined.includes(
+      `--track-order 0:0,0:1,${kept.map((id) => `0:${id}`).join(",")}`,
+    ),
+    joined,
+  );
+});
+
+test("buildMkvmergeArgs fails loudly when mkvmerge sees fewer tracks than ffprobe", () => {
+  const probe = probeOf([
+    video(),
+    stream({ codec: "eac3", channels: 6, isDefault: true }),
+  ]);
+  let message = "";
+  try {
+    buildMkvmergeArgs(
+      "/in.mkv",
+      "/out.mkv",
+      mkvTracks(["video"]),
+      full(probe, planAudio(probe)),
+      null,
+    );
+  } catch (error) {
+    message = String(error);
+  }
+  assert(message.includes("mkvmerge sees no audio track 0"), message);
+});
+
 test("loaderIn finds the x86-64 or aarch64 loader in a bundle", () => {
   assertEquals(
     loaderIn(["libm.so.6", "ld-linux-x86-64.so.2"]),
@@ -983,6 +1170,7 @@ const context = (tools: Tools, overrides: Partial<RunContext> = {}) => {
 const fakeTools = (
   probes: Map<string, Probe>,
   onFfmpeg: (args: string[]) => void,
+  writers: Map<string, string> = new Map(),
 ): Tools => ({
   probe: async (path) => {
     const probe = probes.get(path);
@@ -990,7 +1178,22 @@ const fakeTools = (
     return probe;
   },
   ffmpeg: async (args) => onFfmpeg(args),
+  mkvIdentify: async (path) => ({
+    writingApp: writers.get(path) ?? "mkvmerge v104.0 64-bit",
+    tracks: mkvTracksOf(probes.get(path)),
+  }),
+  mkvmerge: async (args) =>
+    onFfmpeg([...args, args[args.indexOf("--output") + 1]]),
 });
+
+const mkvTracksOf = (probe: Probe | undefined): MkvTrack[] =>
+  (probe?.streams ?? [])
+    .filter((s) => ["video", "audio", "subtitle"].includes(s.type))
+    .filter((s) => !s.attachedPic)
+    .map((s, id) => ({
+      id,
+      type: s.type === "subtitle" ? "subtitles" : s.type,
+    }));
 
 test("processFile remuxes, verifies and renames over the original", async () => {
   const dir = scratch();
@@ -1086,9 +1289,11 @@ const arrRun = async (
   );
   ctx.tools = fakeTools(probes, (args) => {
     const out = args[args.length - 1];
-    const original = [...probes.keys()].find(
-      (p) => tempPathFor(p) === out,
-    ) as string;
+    const original = [...probes.keys()].find((p) => tempPathFor(p) === out);
+    if (original === undefined) {
+      writeFileSync(out, "ac3");
+      return;
+    }
     events.push(`ffmpeg:${original.slice(dir.length + 1)}`);
     writeFileSync(out, "remuxed");
     const before = probes.get(original) as Probe;
@@ -1155,7 +1360,7 @@ test("a failing rescan is a warning and the run finishes", async () => {
   assertEquals(warnings, ["sonarr rescan failed", "sonarr rescan failed"]);
 });
 
-test("processFile extracts subtitles in the same ffmpeg pass as the remux", async () => {
+test("processFile extracts subtitles in the ac3 encode pass, then mkvmerge writes the remux", async () => {
   const dir = scratch();
   const media = join(dir, "ep.mkv");
   writeFileSync(media, "original");
@@ -1172,12 +1377,16 @@ test("processFile extracts subtitles in the same ffmpeg pass as the remux", asyn
     writeFileSync(lock, "remuxed");
     probes.set(lock, remuxed(before, planAudio(before)));
     const sub = args.lastIndexOf("0:s:0");
-    writeFileSync(args[sub + 5], "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
+    if (sub >= 0) {
+      writeFileSync(args[sub + 5], "1\n00:00:01,000 --> 00:00:02,000\nHi\n");
+    }
   });
   const result = await processFile(media, context(tools));
   assertEquals(result.status, "remuxed", result.reason);
-  assertEquals(calls.length, 1);
-  assertEquals(calls[0].includes(lock), true);
+  assertEquals(calls.length, 2);
+  assertEquals(calls[0].includes(ac3TempPathFor(media)), true);
+  assertEquals(calls[0].includes("0:s:0"), true);
+  assertEquals(calls[1].slice(0, 2), ["--output", lock]);
   assertEquals(result.sidecars, [join(dir, "ep.eng.srt")]);
   assertEquals(readdirSync(dir).sort(), ["ep.eng.srt", "ep.mkv"]);
 });
@@ -1472,6 +1681,110 @@ test("processFile leaves a pending file alone once its flags are clear", async (
     kept: 0,
   });
   assertEquals(recorded, []);
+});
+
+test("parseMkvIdentity reads the writing application and tracks", () => {
+  const identity = parseMkvIdentity({
+    container: { properties: { writing_application: "Lavf63.1.100" } },
+    tracks: [{ id: 0, type: "video" }],
+  });
+  assertEquals(identity, {
+    writingApp: "Lavf63.1.100",
+    tracks: [{ id: 0, type: "video" }],
+  });
+  assertEquals(parseMkvIdentity({}), { writingApp: "", tracks: [] });
+});
+
+test("isFfmpegMatroska is true only for files libavformat wrote", () => {
+  assertEquals(
+    isFfmpegMatroska({ writingApp: "Lavf63.1.100", tracks: [] }),
+    true,
+  );
+  assertEquals(
+    isFfmpegMatroska({
+      writingApp: "mkvmerge v104.0 ('Chimera') 64-bit",
+      tracks: [],
+    }),
+    false,
+  );
+});
+
+const ffmpegMuxedRun = async (dryRun: boolean) => {
+  const dir = scratch();
+  const media = join(dir, "Movie (2001).mkv");
+  writeFileSync(media, "ffmpeg mux");
+  const before = probeOf([
+    video(),
+    stream({ codec: "ac3", channels: 6, isDefault: true }),
+    stream({ codec: "eac3", channels: 6 }),
+  ]);
+  const probes = new Map([[media, before]]);
+  const writers = new Map([[media, "Lavf63.1.100"]]);
+  const calls: string[] = [];
+  const tools: Tools = {
+    ...fakeTools(probes, () => {}, writers),
+    ffmpeg: async (args) => {
+      calls.push(`ffmpeg ${args.join(" ")}`);
+    },
+    mkvmerge: async (args) => {
+      calls.push(`mkvmerge ${args.join(" ")}`);
+      const out = args[args.indexOf("--output") + 1];
+      writeFileSync(out, "mkvmerge mux");
+      probes.set(out, before);
+    },
+  };
+  const result = await processFile(
+    media,
+    context(tools, { config: { ...context(tools).config, dryRun } }),
+  );
+  return { media, result, calls };
+};
+
+test("processFile rewrites an ffmpeg-muxed Matroska file with mkvmerge alone", async () => {
+  const { media, result, calls } = await ffmpegMuxedRun(false);
+  assertEquals(result.status, "remuxed", result.reason);
+  assertEquals(result.reason, "ffmpeg-muxed");
+  assertEquals(readFileSync(media, "utf8"), "mkvmerge mux");
+  assertEquals(calls.length, 1);
+  assert(calls[0].startsWith("mkvmerge --output "), calls[0]);
+  assert(!calls[0].includes("--default-track-flag"), calls[0]);
+});
+
+test("processFile plans the mkvmerge rewrite of an ffmpeg-muxed file in a dry run", async () => {
+  const { media, result, calls } = await ffmpegMuxedRun(true);
+  assertEquals(result.status, "planned", result.reason);
+  assertEquals(result.reason, "ffmpeg-muxed");
+  assertEquals(readFileSync(media, "utf8"), "ffmpeg mux");
+  assertEquals(calls, []);
+});
+
+test("processFile leaves an ffmpeg-muxed mp4 alone", async () => {
+  const dir = scratch();
+  const media = join(dir, "movie.mp4");
+  writeFileSync(media, "original");
+  const probe = probeOf(
+    [video(), stream({ codec: "ac3", channels: 6, isDefault: true })],
+    { formatName: "mov,mp4,m4a,3gp,3g2,mj2" },
+  );
+  const tools = fakeTools(new Map([[media, probe]]), () => {
+    throw new Error("must not run");
+  });
+  assertEquals((await processFile(media, context(tools))).status, "unchanged");
+});
+
+test("fileStateStore forgets entries recorded before the mkvmerge rewrite", async () => {
+  const path = join(scratch(), "state.jsonl");
+  writeFileSync(
+    path,
+    `${JSON.stringify({ path: "/tv/old.mkv", size: 10, mtimeMs: 5 })}\n`,
+  );
+  const store = await fileStateStore(path);
+  assertEquals(store.seen("/tv/old.mkv", 10, 5), false);
+  await store.record("/tv/new.mkv", 20, 7.9);
+  assertEquals(store.seen("/tv/new.mkv", 20, 7), true);
+  const reloaded = await fileStateStore(path);
+  assertEquals(reloaded.seen("/tv/new.mkv", 20, 7), true);
+  assertEquals(reloaded.seen("/tv/old.mkv", 10, 5), false);
 });
 
 test("processFile skips a file the state store already recorded", async () => {

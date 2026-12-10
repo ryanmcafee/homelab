@@ -40,6 +40,7 @@ global:
     bun: "1.4.2-alpine"
     bunGlibc: "1.4.5-slim"
     ffmpeg: "9.0-cli-ls84"
+    mkvtoolnix: "v26.12.1"
 
   # Comma-separated namespaces of this chart enrolled in the ambient mesh, and
   # those of them with a waypoint (templates/_mesh.tpl, templates/waypoints.yaml).

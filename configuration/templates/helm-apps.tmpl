@@ -47,6 +47,7 @@ global:
     bun: "{{ index .Versions.Images "bun" }}"
     bunGlibc: "{{ index .Versions.Images "bun-glibc" }}"
     ffmpeg: "{{ index .Versions.Images "ffmpeg" }}"
+    mkvtoolnix: "{{ index .Versions.Images "mkvtoolnix" }}"
 
   # iSCSI target portal (IP:port) handed to the *-config child charts via
   # helm.valuesObject
@@ -300,7 +301,7 @@ sonarr:
         nodeSelector:
           kubernetes.io/arch: ""
 {{- end }}
-        # media-normalize Custom Script: glibc Bun, then ffmpeg with its libraries and loader (docs/runbooks/media-normalize.md).
+        # media-normalize Custom Script: glibc Bun, then ffmpeg and mkvmerge (musl Bun) with their libraries and loaders (docs/runbooks/media-normalize.md).
         initContainers:
           install-bun:
             enabled: true
@@ -321,6 +322,25 @@ sonarr:
               - /opt/media-tools
             env:
               BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+          install-bun-musl:
+            enabled: true
+            type: init
+            imageSelector: bunMuslImage
+            command:
+              - cp
+              - /usr/local/bin/bun
+              - /opt/media-tools/bun-musl
+          install-mkvmerge:
+            enabled: true
+            type: init
+            imageSelector: mkvtoolnixImage
+            command:
+              - /opt/media-tools/bun-musl
+              - /scripts/media-normalize.ts
+              - --bundle-mkvmerge
+              - /opt/media-tools/mkvtoolnix
+            env:
+              BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
         containers:
           main:
             # The Custom Script runs /media-normalize/media-normalize.ts with #!/usr/bin/env bun.
@@ -329,6 +349,8 @@ sonarr:
               FFMPEG: /opt/media-tools/bin/ffmpeg
               FFPROBE: /opt/media-tools/bin/ffprobe
               FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
+              MKVMERGE: /opt/media-tools/mkvtoolnix/bin/mkvmerge
+              MKVMERGE_LIBRARY_PATH: /opt/media-tools/mkvtoolnix/lib
               PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
               PLEX_TOKEN_FILE: /plex/plex-token
               ARR_URL: http://localhost:8989
@@ -397,6 +419,10 @@ sonarr:
             mountPath: /opt/media-tools
           install-ffmpeg:
             mountPath: /opt/media-tools
+          install-bun-musl:
+            mountPath: /opt/media-tools
+          install-mkvmerge:
+            mountPath: /opt/media-tools
 
     # sonarr-config's ConfigMap and the plex Secret; optional because previews and localdev lack them.
     media-normalize:
@@ -412,6 +438,9 @@ sonarr:
             mountPath: /media-normalize
             readOnly: true
           install-ffmpeg:
+            mountPath: /scripts
+            readOnly: true
+          install-mkvmerge:
             mountPath: /scripts
             readOnly: true
 
@@ -439,10 +468,19 @@ sonarr:
     repository: linuxserver/ffmpeg
     tag: "{{ index .Versions.Images "ffmpeg" }}"
     pullPolicy: IfNotPresent
+  bunMuslImage:
+    repository: oven/bun
+    tag: "{{ index .Versions.Images "bun" }}"
+    pullPolicy: IfNotPresent
+  mkvtoolnixImage:
+    repository: jlesage/mkvtoolnix
+    tag: "{{ index .Versions.Images "mkvtoolnix" }}"
+    pullPolicy: IfNotPresent
 
   # Init containers a preview drops: they need a child chart's ConfigMap, which previews do not deploy.
   previewDisabledInitContainers:
     - install-ffmpeg
+    - install-mkvmerge
 
   # HTTPRoute on the https listener of the internal Gateway (GATEWAY_INTERNAL).
   route:
@@ -506,7 +544,7 @@ radarr:
         nodeSelector:
           kubernetes.io/arch: ""
 {{- end }}
-        # media-normalize Custom Script: glibc Bun, then ffmpeg with its libraries and loader (docs/runbooks/media-normalize.md).
+        # media-normalize Custom Script: glibc Bun, then ffmpeg and mkvmerge (musl Bun) with their libraries and loaders (docs/runbooks/media-normalize.md).
         initContainers:
           install-bun:
             enabled: true
@@ -527,6 +565,25 @@ radarr:
               - /opt/media-tools
             env:
               BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+          install-bun-musl:
+            enabled: true
+            type: init
+            imageSelector: bunMuslImage
+            command:
+              - cp
+              - /usr/local/bin/bun
+              - /opt/media-tools/bun-musl
+          install-mkvmerge:
+            enabled: true
+            type: init
+            imageSelector: mkvtoolnixImage
+            command:
+              - /opt/media-tools/bun-musl
+              - /scripts/media-normalize.ts
+              - --bundle-mkvmerge
+              - /opt/media-tools/mkvtoolnix
+            env:
+              BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
         containers:
           main:
             # The Custom Script runs /media-normalize/media-normalize.ts with #!/usr/bin/env bun.
@@ -535,6 +592,8 @@ radarr:
               FFMPEG: /opt/media-tools/bin/ffmpeg
               FFPROBE: /opt/media-tools/bin/ffprobe
               FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
+              MKVMERGE: /opt/media-tools/mkvtoolnix/bin/mkvmerge
+              MKVMERGE_LIBRARY_PATH: /opt/media-tools/mkvtoolnix/lib
               PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
               PLEX_TOKEN_FILE: /plex/plex-token
               ARR_URL: http://localhost:7878
@@ -605,6 +664,10 @@ radarr:
             mountPath: /opt/media-tools
           install-ffmpeg:
             mountPath: /opt/media-tools
+          install-bun-musl:
+            mountPath: /opt/media-tools
+          install-mkvmerge:
+            mountPath: /opt/media-tools
 
     # radarr-config's ConfigMap and the plex Secret; optional because previews and localdev lack them.
     media-normalize:
@@ -620,6 +683,9 @@ radarr:
             mountPath: /media-normalize
             readOnly: true
           install-ffmpeg:
+            mountPath: /scripts
+            readOnly: true
+          install-mkvmerge:
             mountPath: /scripts
             readOnly: true
 
@@ -647,10 +713,19 @@ radarr:
     repository: linuxserver/ffmpeg
     tag: "{{ index .Versions.Images "ffmpeg" }}"
     pullPolicy: IfNotPresent
+  bunMuslImage:
+    repository: oven/bun
+    tag: "{{ index .Versions.Images "bun" }}"
+    pullPolicy: IfNotPresent
+  mkvtoolnixImage:
+    repository: jlesage/mkvtoolnix
+    tag: "{{ index .Versions.Images "mkvtoolnix" }}"
+    pullPolicy: IfNotPresent
 
   # Init containers a preview drops: they need a child chart's ConfigMap, which previews do not deploy.
   previewDisabledInitContainers:
     - install-ffmpeg
+    - install-mkvmerge
 
   # HTTPRoute on the https listener of the internal Gateway (GATEWAY_INTERNAL).
   route:
@@ -804,7 +879,7 @@ nzbget:
               - cp
               - /usr/local/bin/7za
               - /opt/7zip/7za
-          # MediaNormalize extension: glibc Bun, then ffmpeg with its libraries and loader (docs/runbooks/media-normalize.md).
+          # MediaNormalize extension: glibc Bun, then ffmpeg and mkvmerge (musl Bun) with their libraries and loaders (docs/runbooks/media-normalize.md).
           install-bun:
             enabled: true
             type: init
@@ -822,6 +897,25 @@ nzbget:
               - /scripts/media-normalize.ts
               - --bundle-ffmpeg
               - /opt/media-tools
+            env:
+              BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+          install-bun-musl:
+            enabled: true
+            type: init
+            imageSelector: bunMuslImage
+            command:
+              - cp
+              - /usr/local/bin/bun
+              - /opt/media-tools/bun-musl
+          install-mkvmerge:
+            enabled: true
+            type: init
+            imageSelector: mkvtoolnixImage
+            command:
+              - /opt/media-tools/bun-musl
+              - /scripts/media-normalize.ts
+              - --bundle-mkvmerge
+              - /opt/media-tools/mkvtoolnix
             env:
               BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
         containers:
@@ -844,6 +938,8 @@ nzbget:
               FFMPEG: /opt/media-tools/bin/ffmpeg
               FFPROBE: /opt/media-tools/bin/ffprobe
               FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
+              MKVMERGE: /opt/media-tools/mkvtoolnix/bin/mkvmerge
+              MKVMERGE_LIBRARY_PATH: /opt/media-tools/mkvtoolnix/lib
               MEDIA_NORMALIZE_CATEGORIES: movies,tv
               BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
             resources:
@@ -906,6 +1002,10 @@ nzbget:
             mountPath: /opt/media-tools
           install-ffmpeg:
             mountPath: /opt/media-tools
+          install-bun-musl:
+            mountPath: /opt/media-tools
+          install-mkvmerge:
+            mountPath: /opt/media-tools
 
     # nzbget-config's ConfigMap; optional because previews do not deploy nzbget-config.
     media-normalize:
@@ -920,6 +1020,9 @@ nzbget:
             mountPath: /config/scripts/MediaNormalize
             readOnly: true
           install-ffmpeg:
+            mountPath: /scripts
+            readOnly: true
+          install-mkvmerge:
             mountPath: /scripts
             readOnly: true
 
@@ -937,10 +1040,19 @@ nzbget:
     repository: linuxserver/ffmpeg
     tag: "{{ index .Versions.Images "ffmpeg" }}"
     pullPolicy: IfNotPresent
+  bunMuslImage:
+    repository: oven/bun
+    tag: "{{ index .Versions.Images "bun" }}"
+    pullPolicy: IfNotPresent
+  mkvtoolnixImage:
+    repository: jlesage/mkvtoolnix
+    tag: "{{ index .Versions.Images "mkvtoolnix" }}"
+    pullPolicy: IfNotPresent
 
   # Init containers a preview drops: they need a child chart's ConfigMap, which previews do not deploy.
   previewDisabledInitContainers:
     - install-ffmpeg
+    - install-mkvmerge
 
   # HTTPRoute on the https listener of the internal Gateway (GATEWAY_INTERNAL).
   route:
@@ -1894,6 +2006,7 @@ bazarr:
   # Init containers a preview drops: they need a child chart's ConfigMap, which previews do not deploy.
   previewDisabledInitContainers:
     - install-ffmpeg
+    - install-mkvmerge
 
   chart:
     name: bazarr
@@ -1914,7 +2027,7 @@ bazarr:
           nodeSelector:
             kubernetes.io/arch: ""
 {{- end }}
-          # media-normalize post-processing hook: glibc Bun, then ffmpeg with its libraries and loader.
+          # media-normalize post-processing hook: glibc Bun, then ffmpeg and mkvmerge (musl Bun) with their libraries and loaders.
           initContainers:
             install-bun:
               enabled: true
@@ -1935,6 +2048,25 @@ bazarr:
                 - /opt/media-tools
               env:
                 BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
+            install-bun-musl:
+              enabled: true
+              type: init
+              imageSelector: bunMuslImage
+              command:
+                - cp
+                - /usr/local/bin/bun
+                - /opt/media-tools/bun-musl
+            install-mkvmerge:
+              enabled: true
+              type: init
+              imageSelector: mkvtoolnixImage
+              command:
+                - /opt/media-tools/bun-musl
+                - /scripts/media-normalize.ts
+                - --bundle-mkvmerge
+                - /opt/media-tools/mkvtoolnix
+              env:
+                BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
           containers:
             main:
               # Read by media-normalize.ts --queue, which Bazarr runs after each subtitle download.
@@ -1942,6 +2074,8 @@ bazarr:
                 FFMPEG: /opt/media-tools/bin/ffmpeg
                 FFPROBE: /opt/media-tools/bin/ffprobe
                 FFMPEG_LIBRARY_PATH: /opt/media-tools/lib
+                MKVMERGE: /opt/media-tools/mkvtoolnix/bin/mkvmerge
+                MKVMERGE_LIBRARY_PATH: /opt/media-tools/mkvtoolnix/lib
                 PLEX_URL: http://plex-plex-media-server.media.svc.cluster.local:32400
                 PLEX_TOKEN_FILE: /plex/plex-token
                 QUEUE_DIR: /config/media-normalize/queue
@@ -1993,6 +2127,10 @@ bazarr:
               mountPath: /opt/media-tools
             install-ffmpeg:
               mountPath: /opt/media-tools
+            install-bun-musl:
+              mountPath: /opt/media-tools
+            install-mkvmerge:
+              mountPath: /opt/media-tools
       # sonarr-config's copy of media-normalize.ts and the plex Secret; optional because previews and localdev lack them.
       media-normalize:
         enabled: true
@@ -2006,6 +2144,9 @@ bazarr:
               mountPath: /media-normalize
               readOnly: true
             install-ffmpeg:
+              mountPath: /scripts
+              readOnly: true
+            install-mkvmerge:
               mountPath: /scripts
               readOnly: true
       plex-token:
@@ -2029,6 +2170,14 @@ bazarr:
     ffmpegImage:
       repository: linuxserver/ffmpeg
       tag: "{{ index .Versions.Images "ffmpeg" }}"
+      pullPolicy: IfNotPresent
+    bunMuslImage:
+      repository: oven/bun
+      tag: "{{ index .Versions.Images "bun" }}"
+      pullPolicy: IfNotPresent
+    mkvtoolnixImage:
+      repository: jlesage/mkvtoolnix
+      tag: "{{ index .Versions.Images "mkvtoolnix" }}"
       pullPolicy: IfNotPresent
     route:
       main:
