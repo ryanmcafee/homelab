@@ -50,6 +50,9 @@ dependencies beyond ffmpeg/ffprobe that have the ac3 encoder and mkvmerge; tests
 - The remux writes `.<name>.remux.tmp.<ext>` in the same directory. Creating that file exclusively
   is the per-file lock; a temp file older than `LOCK_STALE_MINUTES` (360) is a dead run's and is
   removed.
+- While ffmpeg or mkvmerge writes a remux, the script fdatasyncs the output every 2 s. Without it
+  the dirty NFS pages of one large remux filled the backfill's 4Gi memory cgroup (RSS stayed near
+  50 MB), the kernel OOM-killed writers mid-file and the Job died `OOMKilled`.
 - ffprobe verifies the result before anything is replaced: duration within 0.5 s, the same video
   streams (codec, size, frame count when known), audio count +1 with a default AC3 of the planned
   channels first and the original codecs after it (or the audio unchanged), the kept subtitle
