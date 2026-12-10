@@ -211,8 +211,8 @@ OpenSubtitles' daily download limit paces this: weeks for the whole library on a
 `scripts/media-normalize_scenario_test.ts` recreates the December 2026 report: an LG webOS TV
 direct-playing a normalized 2160p HEVC release with E-AC-3 5.1 default audio through the gateway
 lost sound, while untouched releases played for hours. The suite builds a file of that shape, runs
-the real `processFile`, then checks it as a direct-play client meets it: mkvmerge as the writer, a
-default duration on every audio track, a default AC3 first, continuous AC3 timestamps, clean
+the real `processFile`, then checks it as a direct-play client meets it: mkvmerge as the writer, no
+CRC-32 in the top-level elements (ffmpeg adds one to each), a default duration on every audio track, a default AC3 first, continuous AC3 timestamps, clean
 decode, and HTTP playback that drops every response and resumes with `Range` (the pattern in the
 gateway logs) without silence. A second case remuxes the same file the old way (ffmpeg) and proves
 the checks reject it. The TV's decoder cannot run here, so playing the file on the TV is the final

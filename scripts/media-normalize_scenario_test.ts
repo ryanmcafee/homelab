@@ -166,6 +166,45 @@ interface MkvIdentity {
   }[];
 }
 
+/** Reads an EBML variable-length integer at `offset`; `id` keeps the length marker, as element IDs do. */
+function readVint(fd: number, offset: number, id: boolean) {
+  const bytes = Buffer.alloc(8);
+  readSync(fd, bytes, 0, 8, offset);
+  const length = Math.clz32(bytes[0]) - 23;
+  if (length < 1 || length > 8)
+    throw new Error(`no EBML integer at byte ${offset}`);
+  let value = id ? bytes[0] : bytes[0] & (0xff >> length);
+  for (let i = 1; i < length; i++) value = value * 256 + bytes[i];
+  return { value, length, unknownSize: !id && value === 2 ** (7 * length) - 1 };
+}
+
+/** Counts the Segment's top-level elements whose first child is a CRC-32 (0xBF), reading only element headers. */
+function crc32Elements(path: string): number {
+  const ebmlId = 4;
+  const fd = openSync(path, "r");
+  try {
+    const size = statSync(path).size;
+    const header = readVint(fd, ebmlId, false);
+    const segment = ebmlId + header.length + header.value;
+    const segmentSize = readVint(fd, segment + ebmlId, false);
+    let offset = segment + ebmlId + segmentSize.length;
+    let withCrc = 0;
+    const first = Buffer.alloc(1);
+    while (offset < size) {
+      const id = readVint(fd, offset, true);
+      const elementSize = readVint(fd, offset + id.length, false);
+      const body = offset + id.length + elementSize.length;
+      readSync(fd, first, 0, 1, body);
+      if (first[0] === 0xbf) withCrc++;
+      if (elementSize.unknownSize) break;
+      offset = body + elementSize.value;
+    }
+    return withCrc;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 async function identify(path: string): Promise<MkvIdentity> {
   const json = JSON.parse(await exec(["mkvmerge", "-J", path]));
   return {
@@ -189,6 +228,10 @@ async function directPlayProblems(path: string): Promise<string[]> {
   const id = await identify(path);
   if (!id.writingApplication.startsWith("mkvmerge")) {
     problems.push(`written by "${id.writingApplication}", not mkvmerge`);
+  }
+  const withCrc = crc32Elements(path);
+  if (withCrc > 0) {
+    problems.push(`${withCrc} top-level elements carry a CRC-32`);
   }
   const audio = id.tracks.filter((t) => t.type === "audio");
   audio.forEach((t, i) => {
@@ -381,6 +424,10 @@ test.skipIf(!ready)(
     );
     assert(
       problems.some((p) => p.includes("(E-AC-3) has no default duration")),
+      problems.join("; "),
+    );
+    assert(
+      problems.some((p) => p.includes("top-level elements carry a CRC-32")),
       problems.join("; "),
     );
   },
