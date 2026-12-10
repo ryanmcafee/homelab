@@ -8,6 +8,9 @@ kind: EnvoyProxy
 metadata:
   name: {{ $v.name }}
   namespace: {{ $.Values.namespace }}
+  annotations:
+    # A GatewayClass created before its EnvoyProxy can stay Accepted=False.
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   logging:
     level:
