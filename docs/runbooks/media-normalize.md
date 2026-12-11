@@ -35,7 +35,11 @@ dependencies beyond ffmpeg/ffprobe that have the ac3 encoder and mkvmerge; tests
    Plex Web buffer more and hide it. Every remux is rejected when an audio packet sits more than
    2 s behind the video before it in the file (ffprobe packet order). A file whose added AC3
    (default, titled `Dolby Digital ...`, ahead of other audio) trails further has that track
-   extracted and muxed back in, reason `audio-interleave`; that scan reads the whole file once.
+   extracted and muxed back in, reason `audio-interleave`; that scan reads the whole file once and
+   streams ffprobe's packet list (buffered, a Blu-ray remux's millions of rows OOMKilled the 4Gi
+   backfill). An added AC3 that ends more than 30 s before the other audio (an earlier run left two
+   AC3 packets in one film) is dropped and encoded anew, reason `truncated-ac3`; a remux whose
+   added AC3 ends that early is rejected.
 3. **Subtitles.** Text tracks (subrip, ass/ssa, mov_text, webvtt) and EIA-608 closed captions in
    the video stream become sidecars named for Plex: `<base>.<lang>[.forced][.sdh].srt`, `und` when
    the language is unknown, captions as `eng.sdh`. An identical existing sidecar is left alone; a
