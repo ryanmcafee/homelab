@@ -3288,7 +3288,7 @@ spec:
       valuesObject:
         namespace: observability
         database: otel
-        image: clickhouse/clickhouse-server:26.11.15.10
+        image: clickhouse/clickhouse-server:26.11.16.15
         networkNames: ""
         resources:
           limits:
