@@ -286,7 +286,7 @@ async function directPlayProblems(path: string): Promise<string[]> {
   ]);
   if (decode.trim())
     problems.push(`default audio decode errors: ${decode.trim()}`);
-  const lag = await systemTools("ffmpeg", "ffprobe").audioLag(path);
+  const { lag } = await systemTools("ffmpeg", "ffprobe").packets(path);
   if (lag > MAX_LAG_SECONDS) {
     problems.push(`audio trails video by ${lag} s in file order`);
   }

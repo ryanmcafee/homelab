@@ -38,7 +38,10 @@ import {
   type MkvTrack,
   ac3EncodeArgs,
   ac3TempPathFor,
-  audioLagSeconds,
+  packetScanner,
+  planReplacement,
+  summarizePackets,
+  truncatedAddedAc3,
   audioTempPathFor,
   buildMkvmergeArgs,
   extractAudioArgs,
@@ -1096,9 +1099,9 @@ test("buildMkvmergeArgs fails loudly when mkvmerge sees fewer tracks than ffprob
 const packets = (rows: [string, number, number | string][]) =>
   rows.map(([type, index, pts]) => `${type},${index},${pts}`).join("\n");
 
-test("audioLagSeconds is how far an audio packet sits behind the video already written", () => {
+test("summarizePackets is how far an audio packet sits behind the video already written", () => {
   assertEquals(
-    audioLagSeconds(
+    summarizePackets(
       packets([
         ["video", 0, 0],
         ["audio", 1, 0],
@@ -1109,14 +1112,14 @@ test("audioLagSeconds is how far an audio packet sits behind the video already w
         ["subtitle", 3, 1],
         ["audio", 2, 59.9],
       ]),
-    ),
+    ).lag,
     53.5,
   );
 });
 
-test("audioLagSeconds ignores audio before the first video packet and unknown timestamps", () => {
+test("summarizePackets ignores audio before the first video packet and unknown timestamps", () => {
   assertEquals(
-    audioLagSeconds(
+    summarizePackets(
       packets([
         ["audio", 1, 0],
         ["video", 0, "N/A"],
@@ -1125,10 +1128,117 @@ test("audioLagSeconds ignores audio before the first video packet and unknown ti
         ["audio", 1, "N/A"],
         ["audio", 1, 0.9],
       ]),
-    ),
+    ).lag,
     0.1,
   );
-  assertEquals(audioLagSeconds(""), 0);
+  assertEquals(summarizePackets(""), { lag: 0, audioEnds: {} });
+});
+
+test("summarizePackets records where each audio stream ends", () => {
+  assertEquals(
+    summarizePackets(
+      packets([
+        ["video", 0, 0],
+        ["audio", 2, 0.027],
+        ["audio", 3, 0],
+        ["video", 0, 6560],
+        ["audio", 3, 6559.9],
+        ["audio", 3, 12],
+      ]),
+    ).audioEnds,
+    { 2: 0.027, 3: 6559.9 },
+  );
+});
+
+test("packetScanner gives the same summary for output split mid-line", () => {
+  const csv = packets([
+    ["video", 0, 0],
+    ["audio", 1, 0],
+    ["video", 0, 60],
+    ["audio", 1, 6.5],
+  ]);
+  const scanner = packetScanner();
+  for (let i = 0; i < csv.length; i += 7) scanner.push(csv.slice(i, i + 7));
+  assertEquals(scanner.finish(), summarizePackets(csv));
+});
+
+const truncatedProbe = () =>
+  probeOf([
+    video({ codec: "hevc" }),
+    stream({
+      codec: "ac3",
+      channels: 6,
+      isDefault: true,
+      language: "eng",
+      title: "Dolby Digital 5.1",
+    }),
+    stream({ codec: "eac3", channels: 6, language: "eng" }),
+    stream({ type: "subtitle", codec: "subrip" }),
+  ]);
+
+test("truncatedAddedAc3 flags an added ac3 that stops long before the original audio", () => {
+  const probe = truncatedProbe();
+  assert(
+    truncatedAddedAc3(probe, { lag: 0, audioEnds: { 1: 0.027, 2: 6559.9 } }),
+  );
+  assert(truncatedAddedAc3(probe, { lag: 0, audioEnds: { 2: 6559.9 } }));
+  assert(
+    !truncatedAddedAc3(probe, { lag: 0, audioEnds: { 1: 6555, 2: 6559.9 } }),
+  );
+  const release = probeOf([
+    video(),
+    stream({ codec: "ac3", channels: 6, isDefault: true, title: "Surround" }),
+    stream({ codec: "eac3", channels: 6 }),
+  ]);
+  assert(
+    !truncatedAddedAc3(release, { lag: 0, audioEnds: { 1: 0, 2: 6559.9 } }),
+  );
+});
+
+test("planReplacement encodes a new ac3 from the original audio behind the broken one", () => {
+  assertEquals(planReplacement(truncatedProbe()), {
+    action: "add-ac3",
+    sourceAudioIndex: 1,
+    sourceCodec: "eac3",
+    encode: true,
+    channels: 6,
+    bitrate: "640k",
+    language: "eng",
+    title: "Dolby Digital 5.1",
+    replacesFirst: true,
+  });
+});
+
+test("buildMkvmergeArgs leaves the replaced ac3 out of the output", () => {
+  const probe = truncatedProbe();
+  const args = buildMkvmergeArgs(
+    "/in.mkv",
+    "/out.mkv",
+    mkvTracks(["video", "audio", "audio", "subtitles"]),
+    full(probe, planReplacement(probe)),
+    "/.in.ac3.mka",
+  );
+  assertEquals(args.slice(0, 6), [
+    "--output",
+    "/out.mkv",
+    "--audio-tracks",
+    "2",
+    "--default-track-flag",
+    "2:0",
+  ]);
+  assertEquals(args.at(-1), "0:0,1:0,0:2,0:3");
+});
+
+test("verifyRemux expects the replaced ac3 gone and one new ac3 in its place", () => {
+  const before = truncatedProbe();
+  const plan = planReplacement(before);
+  const after = probeOf([
+    video({ codec: "hevc" }),
+    stream({ codec: "ac3", channels: 6, isDefault: true }),
+    stream({ codec: "eac3", channels: 6 }),
+    stream({ type: "subtitle", codec: "subrip" }),
+  ]);
+  assertEquals(verifyRemux(before, after, full(before, plan)), []);
 });
 
 test("loaderIn finds the x86-64 or aarch64 loader in a bundle", () => {
@@ -1266,6 +1376,7 @@ const fakeTools = (
   onFfmpeg: (args: string[]) => void,
   writers: Map<string, string> = new Map(),
   lags: Map<string, number> = new Map(),
+  ends: Map<string, Record<number, number>> = new Map(),
 ): Tools => ({
   probe: async (path) => {
     const probe = probes.get(path);
@@ -1279,7 +1390,10 @@ const fakeTools = (
   }),
   mkvmerge: async (args) =>
     onFfmpeg([...args, args[args.indexOf("--output") + 1]]),
-  audioLag: async (path) => lags.get(path) ?? 0,
+  packets: async (path) => ({
+    lag: lags.get(path) ?? 0,
+    audioEnds: ends.get(path) ?? {},
+  }),
 });
 
 const mkvTracksOf = (probe: Probe | undefined): MkvTrack[] =>
@@ -1856,7 +1970,11 @@ test("processFile plans the mkvmerge rewrite of an ffmpeg-muxed file in a dry ru
 
 const interleaveRun = async (
   lag: number,
-  options: { dryRun?: boolean; streams?: Stream[] } = {},
+  options: {
+    dryRun?: boolean;
+    streams?: Stream[];
+    ends?: Record<number, number>;
+  } = {},
 ) => {
   const dir = scratch();
   const media = join(dir, "Notting Hill (1999).mkv");
@@ -1887,9 +2005,11 @@ const interleaveRun = async (
       writeFileSync(out, "rebuilt");
       probes.set(out, before);
     },
-    audioLag: async (path) => {
+    packets: async (path) => {
       measured.push(path);
-      return path === media ? lag : 0;
+      return path === media
+        ? { lag, audioEnds: options.ends ?? {} }
+        : { lag: 0, audioEnds: {} };
     },
   };
   const result = await processFile(
@@ -1959,6 +2079,75 @@ test("processFile measures interleave only on files with the ac3 media-normalize
     ],
   });
   assertEquals(single.measured, []);
+});
+
+test("processFile replaces an added ac3 that stops long before the original audio", async () => {
+  const { media, result, calls, measured } = await interleaveRun(0.2, {
+    ends: { 1: 0.027, 2: 6559.9 },
+  });
+  assertEquals(result.status, "remuxed", result.reason);
+  assertEquals(result.reason, "truncated-ac3");
+  assertEquals(calls.length, 2);
+  assert(
+    calls[0].startsWith("ffmpeg ") && calls[0].includes(" -map 0:a:1 "),
+    calls[0],
+  );
+  assert(
+    calls[1].includes(` --audio-tracks 2 --default-track-flag 2:0 ${media} `),
+    calls[1],
+  );
+  assert(
+    calls[1].endsWith(`${ac3TempPathFor(media)} --track-order 0:0,1:0,0:2`),
+    calls[1],
+  );
+  assertEquals(measured, [media, tempPathFor(media)]);
+});
+
+test("processFile plans the truncated ac3 replacement in a dry run", async () => {
+  const { media, result, calls } = await interleaveRun(0.2, {
+    dryRun: true,
+    ends: { 1: 0.027, 2: 6559.9 },
+  });
+  assertEquals(result.status, "planned", result.reason);
+  assertEquals(result.reason, "truncated-ac3");
+  assertEquals(readFileSync(media, "utf8"), "original");
+  assertEquals(calls, []);
+});
+
+test("processFile keeps the original when the remux leaves the new ac3 short", async () => {
+  const dir = scratch();
+  const media = join(dir, "ep.mkv");
+  writeFileSync(media, "original");
+  const before = probeOf([
+    video(),
+    stream({ codec: "eac3", channels: 6, isDefault: true }),
+  ]);
+  const probes = new Map([[media, before]]);
+  const tools = fakeTools(
+    probes,
+    (args) => {
+      const out = args[args.length - 1];
+      writeFileSync(out, "remuxed");
+      probes.set(out, {
+        ...remuxed(before, planAudio(before)),
+        streams: remuxed(before, planAudio(before)).streams.map((s) =>
+          s.index === 1 ? { ...s, title: "Dolby Digital 5.1" } : s,
+        ),
+      });
+    },
+    new Map(),
+    new Map(),
+    new Map([[tempPathFor(media), { 1: 12, 2: 3599.9 }]]),
+  );
+  const result = await processFile(media, context(tools));
+  assertEquals(result.status, "failed");
+  assert(
+    (result.reason ?? "").includes(
+      "added ac3 ends 3587.9 s before the other audio",
+    ),
+    result.reason,
+  );
+  assertEquals(readFileSync(media, "utf8"), "original");
 });
 
 test("processFile keeps the original when the remux leaves audio behind the video", async () => {

@@ -3770,13 +3770,16 @@ data:
      *    ffmpeg muxed (an earlier run, or the release) is rewritten even when
      *    nothing else changes (reason ffmpeg-muxed). One whose added AC3 trails
      *    the video by more than MAX_AUDIO_LAG_SECONDS gets that track extracted
-     *    to its own file and muxed back in (reason audio-interleave).
+     *    to its own file and muxed back in (reason audio-interleave); one whose
+     *    added AC3 ends more than MAX_AUDIO_GAP_SECONDS before the original audio
+     *    has it dropped and encoded anew (reason truncated-ac3).
      * 2. Safety: the remux goes to a hidden `.<name>.remux.tmp.<ext>` in the same
      *    directory (also the per-file lock), is verified with ffprobe (duration
      *    within 0.5 s, identical video, audio count +1 with a default ac3 first,
      *    the kept subtitles unflagged, same attachments, no shrink beyond the
      *    removed tracks, no audio packet more than MAX_AUDIO_LAG_SECONDS behind
-     *    the video before it in the file) and renamed over the original
+     *    the video before it in the file, an added AC3 as long as the other
+     *    audio) and renamed over the original
      *    with its mode, only if the original did not change meanwhile.
      * 3. Subtitles: text subtitles (subrip, ass/ssa, mov_text, webvtt) and EIA-608
      *    closed captions become `<base>.<lang>[.forced][.sdh].srt` sidecars. A
@@ -3957,9 +3960,11 @@ data:
     const FFMPEG_MUXED = "ffmpeg-muxed";
     const AUDIO_INTERLEAVE = "audio-interleave";
     const MAX_AUDIO_LAG_SECONDS = 2;
+    const TRUNCATED_AC3 = "truncated-ac3";
+    const MAX_AUDIO_GAP_SECONDS = 30;
     const FLUSH_INTERVAL_MS = 2_000;
     // Entries without this version predate the interleave check, so their files are probed again.
-    const STATE_VERSION = 3;
+    const STATE_VERSION = 4;
     
     const SIDECAR_FLAGS = new Set(["sdh", "cc", "forced", "default"]);
     
@@ -4009,6 +4014,7 @@ data:
           bitrate: string;
           language: string;
           title: string;
+          replacesFirst?: true;
         };
     
     export type SubtitleJob =
@@ -4044,7 +4050,12 @@ data:
       ffmpeg(args: string[], timeoutMs?: number): Promise<void>;
       mkvIdentify(path: string): Promise<MkvIdentity>;
       mkvmerge(args: string[], timeoutMs?: number): Promise<void>;
-      audioLag(path: string): Promise<number>;
+      packets(path: string): Promise<PacketSummary>;
+    }
+    
+    export interface PacketSummary {
+      lag: number;
+      audioEnds: Record<number, number>;
     }
     
     export interface StateStore {
@@ -4387,6 +4398,9 @@ data:
       container: Container,
     ): string[] {
       const audioPlan = plan.audio;
+      if (audioPlan.action === "add-ac3" && audioPlan.replacesFirst) {
+        throw new Error("only the Matroska remux replaces an added ac3");
+      }
       const audio = ofType(probe, "audio");
       const args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-y"];
       if (container === "avi") args.push("-fflags", "+genpts");
@@ -4466,20 +4480,50 @@ data:
       identity.writingApp.startsWith("Lavf");
     
     /**
-     * The furthest an audio packet sits behind the video already read, in file
-     * order, from ffprobe `packet=codec_type,stream_index,pts_time` CSV rows.
+     * Reads ffprobe `packet=codec_type,stream_index,pts_time` CSV in chunks: the
+     * furthest an audio packet sits behind the video already read, in file order,
+     * and the last timestamp of each audio stream.
      */
-    export function audioLagSeconds(csv: string): number {
+    export function packetScanner() {
       let video = Number.NEGATIVE_INFINITY;
       let lag = 0;
-      for (const line of csv.split("\n")) {
-        const [type, , pts] = line.split(",");
+      let partial = "";
+      const audioEnds: Record<number, number> = {};
+      const read = (line: string) => {
+        const [type, index, pts] = line.split(",");
         const seconds = Number.parseFloat(pts ?? "");
-        if (Number.isNaN(seconds)) continue;
+        if (Number.isNaN(seconds)) return;
         if (type === "video") video = Math.max(video, seconds);
-        else if (type === "audio") lag = Math.max(lag, video - seconds);
-      }
-      return Math.round(lag * 1000) / 1000;
+        else if (type === "audio") {
+          lag = Math.max(lag, video - seconds);
+          const stream = Number.parseInt(index ?? "", 10);
+          audioEnds[stream] = Math.max(
+            audioEnds[stream] ?? Number.NEGATIVE_INFINITY,
+            seconds,
+          );
+        }
+      };
+      return {
+        push(chunk: string) {
+          const lines = (partial + chunk).split("\n");
+          partial = lines.pop() ?? "";
+          for (const line of lines) read(line);
+        },
+        finish(): PacketSummary {
+          read(partial);
+          partial = "";
+          return {
+            lag: Math.round(lag * 1000) / 1000,
+            audioEnds: { ...audioEnds },
+          };
+        },
+      };
+    }
+    
+    export function summarizePackets(csv: string): PacketSummary {
+      const scanner = packetScanner();
+      scanner.push(csv);
+      return scanner.finish();
     }
     
     const ADDED_AC3_TITLE = /^Dolby Digital (5\.1|2\.0|\d+ch)$/;
@@ -4494,6 +4538,39 @@ data:
         first.isDefault &&
         ADDED_AC3_TITLE.test(first.title)
       );
+    }
+    
+    /** How far the added ac3 ends before the longest other audio stream, or 0. */
+    export function addedAc3Shortfall(
+      probe: Probe,
+      packets: PacketSummary,
+    ): number {
+      if (!hasAddedAc3(probe)) return 0;
+      const [added, ...originals] = ofType(probe, "audio");
+      const end = (s: Stream) =>
+        packets.audioEnds[s.index] ?? Number.NEGATIVE_INFINITY;
+      const longest = Math.max(...originals.map(end));
+      if (longest === Number.NEGATIVE_INFINITY) return 0;
+      return Math.round((longest - Math.max(end(added), 0)) * 1000) / 1000;
+    }
+    
+    export const truncatedAddedAc3 = (probe: Probe, packets: PacketSummary) =>
+      addedAc3Shortfall(probe, packets) > MAX_AUDIO_GAP_SECONDS;
+    
+    /** Plans a new ac3 from the audio behind an added ac3 that is cut short. */
+    export function planReplacement(probe: Probe): AudioPlan {
+      const [broken] = ofType(probe, "audio");
+      const plan = planAudio({
+        ...probe,
+        streams: probe.streams.filter((s) => s !== broken),
+      });
+      return plan.action === "add-ac3"
+        ? {
+            ...plan,
+            sourceAudioIndex: plan.sourceAudioIndex + 1,
+            replacesFirst: true,
+          }
+        : plan;
     }
     
     export function audioTempPathFor(mediaPath: string): string {
@@ -4575,19 +4652,22 @@ data:
         return track;
       });
       const adding = plan.audio.action === "add-ac3";
+      const replacing =
+        plan.audio.action === "add-ac3" && !!plan.audio.replacesFirst;
       if (plan.audio.action === "add-ac3") {
         const source = plan.audio.sourceAudioIndex;
         if (!audio[source])
           throw new Error(`mkvmerge sees no audio track ${source}`);
         if (added === null) throw new Error("no file holds the new AC3");
       }
-      const originals = adding || added === null ? audio : audio.slice(1);
+      const originals =
+        (adding && !replacing) || added === null ? audio : audio.slice(1);
       const args = ["--output", output];
       if (originals.length < audio.length) {
         args.push("--audio-tracks", originals.map((t) => t.id).join(","));
       }
       if (adding) {
-        for (const track of audio)
+        for (const track of originals)
           args.push("--default-track-flag", `${track.id}:0`);
       }
       if (kept.length === 0 && subtitles.length > 0) args.push("--no-subtitles");
@@ -4741,9 +4821,11 @@ data:
           }
         });
       }
+      const audioBefore = ofType(before, "audio");
+      const replaced = plan.audio.action === "add-ac3" && plan.audio.replacesFirst;
       problems.push(
         ...verifyAudio(
-          ofType(before, "audio"),
+          replaced ? audioBefore.slice(1) : audioBefore,
           ofType(after, "audio"),
           plan.audio,
           after.formatName === "avi",
@@ -5059,6 +5141,37 @@ data:
       }
     }
     
+    /** Hands stdout to `onText` as it arrives instead of holding it. */
+    async function runStreaming(
+      command: string[],
+      timeoutMs: number,
+      onText: (text: string) => void,
+    ): Promise<{ stderr: string; code: number }> {
+      const child = Bun.spawn(command, {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+      const readStdout = async () => {
+        const decoder = new TextDecoder();
+        for await (const bytes of child.stdout) {
+          onText(decoder.decode(bytes, { stream: true }));
+        }
+        onText(decoder.decode());
+      };
+      try {
+        const [, stderr, code] = await Promise.all([
+          readStdout(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ]);
+        return { stderr, code };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    
     const tail = (value: string) => value.trim().split("\n").slice(-5).join(" | ");
     
     export function systemTools(
@@ -5111,8 +5224,9 @@ data:
           }
           return parseProbe(JSON.parse(result.stdout));
         },
-        async audioLag(path) {
-          const result = await run(
+        async packets(path) {
+          const scanner = packetScanner();
+          const result = await runStreaming(
             [
               ...toolCommand(ffprobe, libraryPath),
               "-v",
@@ -5124,13 +5238,14 @@ data:
               path,
             ],
             defaultTimeoutMs,
+            (chunk) => scanner.push(chunk),
           );
           if (result.code !== 0) {
             throw new Error(
               `ffprobe packets exited ${result.code}: ${tail(result.stderr)}`,
             );
           }
-          return audioLagSeconds(result.stdout);
+          return scanner.finish();
         },
         async ffmpeg(args, timeoutMs = defaultTimeoutMs) {
           const result = await run(
@@ -5353,9 +5468,15 @@ data:
     ): Promise<void> {
       const after = await ctx.tools.probe(lock);
       const problems = verifyRemux(probe, after, plan);
-      const lag = await ctx.tools.audioLag(lock);
-      if (lag > MAX_AUDIO_LAG_SECONDS) {
-        problems.push(`audio trails video by ${lag.toFixed(1)} s`);
+      const packets = await ctx.tools.packets(lock);
+      if (packets.lag > MAX_AUDIO_LAG_SECONDS) {
+        problems.push(`audio trails video by ${packets.lag.toFixed(1)} s`);
+      }
+      const shortfall = addedAc3Shortfall(after, packets);
+      if (shortfall > MAX_AUDIO_GAP_SECONDS) {
+        problems.push(
+          `added ac3 ends ${shortfall.toFixed(1)} s before the other audio`,
+        );
       }
       if (problems.length > 0) {
         throw new Error(`verification failed: ${problems.join("; ")}`);
@@ -5545,18 +5666,28 @@ data:
         }
         ctx.log("info", "processing", { path: media });
         const probe = await ctx.tools.probe(media);
-        const audio = planAudio(probe);
         const jobs = planSubtitles(probe, config.subtitleLanguages);
         const identity =
           container === "matroska" ? await ctx.tools.mkvIdentify(media) : null;
+        const packets =
+          identity !== null && hasAddedAc3(probe)
+            ? await ctx.tools.packets(media)
+            : null;
+        const replacement =
+          packets !== null && truncatedAddedAc3(probe, packets)
+            ? planReplacement(probe)
+            : null;
+        const audio =
+          replacement?.action === "add-ac3" ? replacement : planAudio(probe);
         const ffmpegMuxed = identity !== null && isFfmpegMatroska(identity);
-        const laggy =
-          identity !== null &&
-          hasAddedAc3(probe) &&
-          (await ctx.tools.audioLag(media)) > MAX_AUDIO_LAG_SECONDS;
+        const laggy = packets !== null && packets.lag > MAX_AUDIO_LAG_SECONDS;
         const rewrap = ffmpegMuxed || laggy;
         const rewrapReason = laggy ? AUDIO_INTERLEAVE : FFMPEG_MUXED;
         const rewrapOnly = (plan: RemuxPlan) => rewrap && !needsRemux(plan);
+        const replacingFields =
+          audio.action === "add-ac3" && audio.replacesFirst
+            ? { reason: TRUNCATED_AC3 }
+            : {};
         const hasImageSubtitles = ofType(probe, "subtitle").some((s) =>
           IMAGE_SUBTITLE_CODECS.has(s.codec),
         );
@@ -5592,7 +5723,12 @@ data:
               ...(audio.action === "none" ? { reason: audio.reason } : {}),
             });
           }
-          return result("planned", { sidecars, ...audioFields, ...fields });
+          return result("planned", {
+            sidecars,
+            ...audioFields,
+            ...fields,
+            ...replacingFields,
+          });
         }
     
         temps = plannedTemps(media, jobs);
@@ -5666,6 +5802,7 @@ data:
           ...(image ? { imageSubtitles: image } : {}),
           ...(audio.action === "none" ? { reason: audio.reason } : {}),
           ...(rewrapOnly(plan) ? { reason: rewrapReason } : {}),
+          ...replacingFields,
         });
         if (!image?.pending) {
           const after = await stat(media);
@@ -13931,7 +14068,7 @@ spec:
             app.kubernetes.io/part-of: radarr
             app.kubernetes.io/component: media-normalize
           annotations:
-            checksum/script: ae46efa3eebf0d5981134f0d526652a412bb9fc33df611194b63e3f4f77aa5f8
+            checksum/script: 7629d784cf432d02d6de803f71bed0555d41e3b263a13886950518a451f5c083
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
