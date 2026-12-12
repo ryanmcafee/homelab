@@ -1639,7 +1639,7 @@ openclaw:
       enabled: false
     image:
       repository: ghcr.io/openclaw/openclaw
-      tag: "2026.12.8"
+      tag: "2026.12.10"
     persistence:
       size: 1Gi
       storageClass: local-path

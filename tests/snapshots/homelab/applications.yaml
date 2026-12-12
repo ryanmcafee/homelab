@@ -3007,7 +3007,7 @@ spec:
         hostname: openclaw.replaceme-domain.com
         image:
           repository: ghcr.io/openclaw/openclaw
-          tag: 2026.12.8
+          tag: 2026.12.10
         observability:
           metrics:
             enabled: true
