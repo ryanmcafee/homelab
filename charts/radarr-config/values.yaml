@@ -244,7 +244,7 @@ mediaNormalize:
   # Musl Bun that runs the mkvmerge bundle inside the Alpine mkvtoolnix image; the parent passes versions.yaml images.bun.
   bunMuslImage:
     repository: oven/bun
-    tag: "1.4.2-alpine"
+    tag: "1.4.5-alpine"
     pullPolicy: IfNotPresent
   # mkvmerge for the Matroska remux; the parent passes versions.yaml images.mkvtoolnix.
   mkvtoolnixImage:
