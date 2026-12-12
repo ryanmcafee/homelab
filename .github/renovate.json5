@@ -296,6 +296,13 @@
       platformAutomerge: false,
     },
     {
+      // argo-events chart 2.4.29 (argo-events v1.9.13): EventSource and Sensor pods fail NATS TLS
+      // verification against the JetStream EventBus and crashloop. Skip only this release.
+      matchDatasources: ['helm'],
+      matchPackageNames: ['argo-events'],
+      allowedVersions: '!/^2\\.4\\.29$/',
+    },
+    {
       // Spegel 0.7+ sets trafficDistribution PreferSameNode, which needs Kubernetes 1.34+; lift once the cluster runs it.
       matchPackageNames: [
         'ghcr.io/spegel-org/helm-charts/spegel',

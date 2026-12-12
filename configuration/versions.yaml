@@ -45,8 +45,9 @@ charts:
   argo-workflows: "2.0.21"
   # renovate: datasource=helm depName=argo-rollouts registryUrl=https://argoproj.github.io/argo-helm
   argo-rollouts: "2.43.12"
+  # Held at 2.4.28: 2.4.29 (argo-events v1.9.13) crashloops the trigger self-test, its EventSource and Sensor fail NATS TLS verification against the EventBus (KubePodNotReady, 2026-12-12).
   # renovate: datasource=helm depName=argo-events registryUrl=https://argoproj.github.io/argo-helm
-  argo-events: "2.4.29"
+  argo-events: "2.4.28"
   # renovate: datasource=helm depName=nats registryUrl=https://nats-io.github.io/k8s/helm/charts/
   nats: "2.15.3"
   # NACK ships the jetstream.nats.io CRDs (Stream, Consumer) that charts/nats-config
