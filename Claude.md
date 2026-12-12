@@ -212,7 +212,7 @@ charts:
   # renovate: datasource=helm depName=argo-workflows registryUrl=https://argoproj.github.io/argo-helm
   argo-workflows: "2.0.21"
   # renovate: datasource=helm depName=argo-rollouts registryUrl=https://argoproj.github.io/argo-helm
-  argo-rollouts: "2.43.12"
+  argo-rollouts: "2.44.0"
   # renovate: datasource=helm depName=argo-events registryUrl=https://argoproj.github.io/argo-helm
   argo-events: "2.4.29"
   # renovate: datasource=helm depName=nats registryUrl=https://nats-io.github.io/k8s/helm/charts/
