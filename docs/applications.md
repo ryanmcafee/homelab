@@ -31,7 +31,7 @@ sync wave 1 in homelab). Waves inside the chart run from -1 (namespaces, reposit
 | `agent-readonly` | `charts/agent-readonly` | git | — | agent-readonly | — |
 | `argo-events` | `argo-events` | 2.4.29 | — | argo-events | — |
 | `argo-events-config` | `charts/argo-events-config` | git | — | — | — |
-| `argo-rollouts` | `argo-rollouts` | 2.43.12 | — | argo-rollouts | — |
+| `argo-rollouts` | `argo-rollouts` | 2.44.0 | — | argo-rollouts | — |
 | `argo-rollouts-config` | `charts/argo-rollouts-config` | git | — | — | — |
 | `argo-workflows` | `argo-workflows` | 2.0.21 | envoy-internal: workflows | — | — |
 | `argo-workflows-dependencies` | `charts/argo-workflows-dependencies` | git | — | — | — |

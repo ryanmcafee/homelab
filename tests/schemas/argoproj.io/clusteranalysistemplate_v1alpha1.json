@@ -41,6 +41,9 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "sharedSecret": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -4852,6 +4855,9 @@
                   },
                   "newRelic": {
                     "properties": {
+                      "accountId": {
+                        "type": "string"
+                      },
                       "profile": {
                         "type": "string"
                       },
@@ -4879,6 +4885,28 @@
                       },
                       "authentication": {
                         "properties": {
+                          "basicAuth": {
+                            "properties": {
+                              "password": {
+                                "type": "string"
+                              },
+                              "username": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "google": {
+                            "properties": {
+                              "scopes": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
                           "oauth2": {
                             "properties": {
                               "clientId": {
@@ -4990,6 +5018,28 @@
                     "properties": {
                       "authentication": {
                         "properties": {
+                          "basicAuth": {
+                            "properties": {
+                              "password": {
+                                "type": "string"
+                              },
+                              "username": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "google": {
+                            "properties": {
+                              "scopes": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "type": "object"
+                          },
                           "oauth2": {
                             "properties": {
                               "clientId": {
