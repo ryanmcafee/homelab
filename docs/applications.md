@@ -85,7 +85,7 @@ sync wave 1 in homelab). Waves inside the chart run from -1 (namespaces, reposit
 | `prometheus-config` | `charts/prometheus-config` | git | — | — | — |
 | `spegel` | `spegel` | 0.6.0 | — | — | — |
 | `tailscale-config` | `charts/tailscale-config` | git | — | — | — |
-| `tailscale-operator` | `tailscale-operator` | 1.106.4 | — | — | — |
+| `tailscale-operator` | `tailscale-operator` | 1.106.5 | — | — | — |
 | `triage-agent` | `charts/triage-agent` | git | — | triage-agent | — |
 | `ztunnel` | `ztunnel` | 1.32.1 | — | — | — |
 <!-- docs-check:end addons-table -->
