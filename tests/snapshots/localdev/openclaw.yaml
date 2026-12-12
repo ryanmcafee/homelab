@@ -12,7 +12,7 @@ metadata:
 spec:
   image:
     repository: ghcr.io/openclaw/openclaw
-    tag: "2026.12.8"
+    tag: "2026.12.10"
   # Optional keys of the credentials Secret (the enabled per-provider API keys,
   # then extraSecretEnv) followed by extraEnv. Named one by one on purpose: a
   # whole-Secret reference would inject every key, including the ones no toggle
