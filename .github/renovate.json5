@@ -358,6 +358,16 @@
       allowedVersions: '<22.2.1',
     },
     {
+      // argo-events 2.4.29 (controller v1.9.13) put the EventBus behind TLS while the EventSource and
+      // Sensor pods it generates still connect without TLS (x509: certificate signed by unknown
+      // authority), so trigger-selftest crash-looped (KubeDeploymentReplicasMismatch, 2026-12-12).
+      // Blocks only that release; remove this rule once a later release passes tests/e2e/argo-events on Kind.
+      matchPackageNames: [
+        'argo-events',
+      ],
+      allowedVersions: '!/^2\\.4\\.29$/',
+    },
+    {
       // Generated from configuration/versions.yaml; upgrade.yml regenerates and reverts any direct bump.
       matchFileNames: [
         'charts/addons/values-localdev.yaml',
