@@ -1308,7 +1308,7 @@ argo-rollouts:
   chart:
     name: argo-rollouts
     repo: https://argoproj.github.io/argo-helm
-    version: "2.44.0"
+    version: "2.44.1"
 
   controller:
     resources:
