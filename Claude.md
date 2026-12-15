@@ -204,7 +204,7 @@ charts:
   # renovate: datasource=docker depName=ghcr.io/spegel-org/helm-charts/spegel
   spegel: "0.6.0"
   # renovate: datasource=helm depName=local-path-provisioner registryUrl=https://charts.containeroo.ch
-  local-path-provisioner: "0.0.39"
+  local-path-provisioner: "0.0.40"
   # renovate: datasource=helm depName=cloudnative-pg registryUrl=https://cloudnative-pg.github.io/charts
   cloudnative-pg: "0.30.0"
   # renovate: datasource=helm depName=plugin-barman-cloud registryUrl=https://cloudnative-pg.github.io/charts
