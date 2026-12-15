@@ -1587,7 +1587,7 @@ istio:
     chart:
       name: kiali-server
       repo: https://kiali.org/helm-charts
-      version: "2.36.0"
+      version: "2.36.1"
     hostname: servicemesh.homelab.local
     prometheusUrl: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
     grafana:
