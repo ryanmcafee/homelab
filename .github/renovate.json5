@@ -303,6 +303,16 @@
       allowedVersions: '<0.7.0',
     },
     {
+      // argo-events 2.4.29 (controller v1.9.13) breaks EventSource/Sensor TLS to an EventBus without jetstream.tls; lift once the bus sets TLS explicitly.
+      matchDatasources: [
+        'helm',
+      ],
+      matchPackageNames: [
+        'argo-events',
+      ],
+      allowedVersions: '<2.4.29',
+    },
+    {
       // TrueCharts releases from these versions on require Kubernetes 1.33+ (Chart.yaml kubeVersion); lift once the cluster runs it.
       matchPackageNames: [
         'oci.trueforge.org/truecharts/flaresolverr',
