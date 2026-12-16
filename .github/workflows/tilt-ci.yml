@@ -169,7 +169,7 @@ jobs:
 
       # level 2 includes level 0, so the level-0 tools come along.
       - name: Install go, helm, bun, kind, kubectl, argocd, chainsaw, tilt, task, kubeconform, conftest, pluto from mise.toml
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: go helm bun kind kubectl argocd aqua:kyverno/chainsaw tilt task kubeconform conftest pluto
 
@@ -392,7 +392,7 @@ jobs:
           fi
       - name: Sticky comment with the Kind report
         if: steps.report.outputs.available == 'true'
-        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: kind-preview
           path: ${{ runner.temp }}/level2/kind-report.md
@@ -408,7 +408,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install go, helm, bun, kind, kubectl, tilt, task from mise.toml
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: go helm bun kind kubectl tilt task
 
@@ -472,7 +472,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install yamllint from mise.toml
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: python pipx pipx:yamllint
 
