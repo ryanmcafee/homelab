@@ -317,7 +317,7 @@ images:
   litellm: "v1.113.0"
   # Grafana plugin, installed by the kube-prometheus-stack Grafana at startup.
   # renovate: datasource=github-releases depName=grafana/clickhouse-datasource
-  grafana-clickhouse-datasource: "v4.25.0"
+  grafana-clickhouse-datasource: "v4.26.0"
   # NATS on the Argo Events trigger bus. Deliberately un-annotated for Renovate:
   # this is not a free image tag but a key the argo-events chart's
   # controller-config maps to an image, so it may only move to a version that
