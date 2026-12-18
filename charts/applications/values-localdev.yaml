@@ -1508,9 +1508,9 @@ litellm:
     chart:
       name: litellm
       repo: ghcr.io/berriai/litellm/chart
-      version: "1.111.1"
+      version: "1.113.0"
     # Every container runs ghcr.io/berriai/litellm at this tag (versions.yaml images.litellm).
-    imageTag: "1.111.1"
+    imageTag: "v1.113.0"
     serviceMonitor:
       enabled: true
 
@@ -1552,7 +1552,7 @@ litellm:
           memory: 256Mi
         limits:
           cpu: "1"
-          memory: 1Gi
+          memory: 1536Mi
     ui:
       resources:
         requests:

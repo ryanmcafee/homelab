@@ -356,9 +356,6 @@ spec:
             value: /transcribe
         - path:
             type: PathPrefix
-            value: /typesafe
-        - path:
-            type: PathPrefix
             value: /gigachat
         - path:
             type: PathPrefix

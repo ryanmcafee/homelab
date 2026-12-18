@@ -201,7 +201,6 @@ const UPSTREAM_GATEWAY_PREFIXES: string[] = [
   "/vllm",
   "/langfuse",
   "/mistral",
-  "/typesafe",
   "/openrouter",
   "/nvidia_nim",
   "/groq",
