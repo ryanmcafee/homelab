@@ -3,30 +3,6 @@
 Read `AGENTS.md` and apply the rules to all subagents.
 When implementing plans, always analyze the plan first and look for opportunities to use sub agents.
 
-## Allowed Tools
-
-Tool routing is mandatory, not advisory. Grep/Glob/Read are fallback tools. Every code-exploration session MUST start with `mcp__serena__list_memories` and `mcp__serena__get_symbols_overview` for the relevant files. Using Grep before `search_for_pattern`, or Read before `get_symbols_overview` on a code file, is a bug. Exceptions: non-code assets (YAML values files, plain Markdown, raw HCL), binary output, and files in languages without LSP support.
-
-### Serena Tool Routing
-
-| Task | Use Serena | Instead of |
-|------|-----------|------------|
-| Regex search with context | `search_for_pattern` | Grep |
-| File discovery (.gitignore aware) | `find_file` / `list_dir` | Glob |
-| Navigate Go/TS code | `find_symbol` / `get_symbols_overview` | Grep + Read |
-| Trace function usage | `find_referencing_symbols` | Grep |
-| Persist agent learnings | `write_memory` | N/A |
-| Reasoning checkpoints | `think_about_*` tools | N/A |
-
-### Memory System Coexistence (two tiers)
-
-| Tier | Location | Audience | Write when | Read when |
-|------|----------|----------|------------|-----------|
-| Auto-memory ("claudemem") | `~/.claude/projects/<dash-encoded-clone-path>/memory/` (Claude Code derives the slug from each user's absolute clone path) | Claude (cross-session) | User states a preference, corrects you, or reveals a fact you'll need next session | SessionStart (automatic from system prompt) |
-| Serena memories | `.serena/memories/` | Subagents (in-session + cross-session) | You discover a technical pattern, gotcha, or command sequence during a task | Before any exploration: `list_memories` then `read_memory` |
-
-**Rule of thumb:** Only Claude reads it and it's task-scoped → Serena. User preference or cross-session profile fact → auto-memory.
-
 ## If your toolchain looks missing, it isn't
 
 **Symptom:** `command -v bun` (or `go`, `task`, `helm`, `talosctl`, …) prints nothing, `mise`
@@ -86,7 +62,6 @@ Learned while landing #261 Section A (PR #264). Each one cost real time once.
 | Gotcha | What to do |
 |--------|------------|
 | mise refuses a fresh git worktree ("Config files ... are not trusted") | `mise trust && mise install` right after `git worktree add`. Pinned tools (terraform, terragrunt, kind, talosctl) show as "missing" until installed; the pre-commit `terraform_fmt`/`terragrunt_fmt` hooks fail with "command not found" until then. The first error line says "error parsing config file" and is misleading — see [If your toolchain looks missing, it isn't](#if-your-toolchain-looks-missing-it-isnt). |
-| Serena is rooted at the directory Claude Code was launched from (`--project-from-cwd`) | Launch Claude Code from the worktree you edit. `.mcp.json` (committed) makes Serena available in every checkout and Serena writes `.serena/project.yml` (gitignored: it rewrites the file on upgrades) on first activation; Serena's edit tools refuse paths outside its root, so use Bash/Edit for files in another worktree. |
 | Non-interactive shells miss the mise shims | Prepend `$HOME/.local/share/mise/shims` to `PATH` (`go`, `helm`, `bun`, `task` are all mise-managed; `mise.toml` pins `go = "1.27.1"` and `helm = "4.3.0"`). Full recipe, including the trust half: [If your toolchain looks missing, it isn't](#if-your-toolchain-looks-missing-it-isnt). |
 | helm version changes rendered bytes | Golden snapshots are byte-exact against `configuration/versions.yaml` `tools.helm`; keep `mise.toml`, `verify.yml` and `versions.yaml` on the same helm. |
 | `go run ./cmd/homelab` collapses child exit codes to 1 | Check exit codes with the built binary (`go build -o bin/homelab ./cmd/homelab`). |
