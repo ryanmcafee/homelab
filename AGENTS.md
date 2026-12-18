@@ -20,23 +20,6 @@ wrong. Details, the verified versions and the nested-shell caveat: `Claude.md` â
 2. Fix pre-existing bugs encountered during task execution
 3. Use sub-agents for multi-file analysis, version audits, and troubleshooting
 4. Reference CLAUDE.local.md for environment-specific IP addresses and hostnames, and `docs/project_notes/key_facts.md` for project constants
-5. Check `mcp__serena__list_memories` at session start; call `write_memory` after any non-trivial discovery
-6. Use Serena MCP tools proactively - search_for_pattern, memories, think tools
-
-## Serena Tool Guidelines
-
-**All agents** should:
-- Check `list_memories` at session start for relevant context
-- Use `search_for_pattern` for complex regex across config files
-- Call `think_about_collected_information` after multi-file exploration
-- Call `think_about_task_adherence` before making code changes
-- Call `think_about_whether_you_are_done` before completing tasks
-- Use `write_memory` to persist useful discoveries for future sessions
-
-**Agents working on Go or TypeScript** should also:
-- Use `get_symbols_overview` before reading unfamiliar Go/TS files
-- Use `find_symbol` to locate functions by name
-- Use `find_referencing_symbols` to trace usage across codebase
 
 ## Sub-Agent Task Patterns
 
