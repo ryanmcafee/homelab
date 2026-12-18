@@ -149,7 +149,7 @@ charts:
   # renovate: datasource=helm depName=argo-cd registryUrl=https://argoproj.github.io/argo-helm
   argocd: "10.20.9"
   # renovate: datasource=helm depName=cilium registryUrl=https://helm.cilium.io/
-  cilium: "1.20.5"
+  cilium: "1.20.6"
   # renovate: datasource=helm depName=cert-manager registryUrl=https://charts.jetstack.io
   cert-manager: "v1.21.3"
   # renovate: datasource=helm depName=external-dns registryUrl=https://kubernetes-sigs.github.io/external-dns/
