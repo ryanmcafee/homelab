@@ -18,7 +18,7 @@ readable.
 ## Chart layout
 
 Each app has a `charts/<app>-config` child chart. `templates/persistent-volume.yaml` renders
-one PV and one PVC per entry in `volumes` (mosquitto, for example, has config and data), with
+one PV and one PVC per entry in `volumes` (mosquitto, for example, has three), with
 `persistentVolumeReclaimPolicy: Retain`. The entries live in `values-homelab.yaml`; `values.yaml`
 keeps `volumes: []`. The iSCSI portal is never committed: the parent Application passes
 `ISCSI_TARGET_PORTAL` from `configuration/` as `iscsi.portal` through `helm.valuesObject`.
