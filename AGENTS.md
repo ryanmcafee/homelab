@@ -20,6 +20,8 @@ wrong. Details, the verified versions and the nested-shell caveat: `Claude.md` â
 2. Fix pre-existing bugs encountered during task execution
 3. Use sub-agents for multi-file analysis, version audits, and troubleshooting
 4. Reference CLAUDE.local.md for environment-specific IP addresses and hostnames, and `docs/project_notes/key_facts.md` for project constants
+5. A "sync issue" means an ArgoCD sync problem with a GitOps-deployed component: investigate `charts/` only, not Terraform, Talos or scripts, unless asked
+6. App config volumes are static PV+PVC pairs: follow `docs/static-persistent-volumes.md`
 
 ## Sub-Agent Task Patterns
 
