@@ -1787,7 +1787,7 @@ ecowitt-exporter:
     name: ecowitt-exporter
     repo: https://djjudas21.github.io/charts
     version: "2.2.5"
-  imageTag: "2.4.0"
+  imageTag: "2.5.0"
   scrapeInterval: 60s
   # Sensors that must always be reporting, comma-separated. Only these get
   # EcowittSensorMissing, the one rule that covers a probe already offline when
