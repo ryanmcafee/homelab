@@ -9033,7 +9033,7 @@ spec:
                       app.kubernetes.io/name: sonarr
           containers:
             - name: hooks
-              image: "oven/bun:1.4.5-alpine"
+              image: "oven/bun:1.5.0-alpine"
               imagePullPolicy: IfNotPresent
               command: ["bun", "/scripts/arr-media-hooks.ts"]
               env:
@@ -9144,7 +9144,7 @@ spec:
                   cpu: 200m
                   memory: 64Mi
             - name: bun-musl
-              image: "oven/bun:1.4.5-alpine"
+              image: "oven/bun:1.5.0-alpine"
               imagePullPolicy: IfNotPresent
               command: ["cp", "/usr/local/bin/bun", "/opt/bun/bun-musl"]
               securityContext:
@@ -9318,7 +9318,7 @@ spec:
                       app.kubernetes.io/name: sonarr
           containers:
             - name: policy
-              image: "oven/bun:1.4.5-alpine"
+              image: "oven/bun:1.5.0-alpine"
               imagePullPolicy: IfNotPresent
               command: ["bun", "/scripts/arr-release-policy.ts"]
               env:
@@ -9422,7 +9422,7 @@ spec:
                       app.kubernetes.io/name: sonarr
           containers:
             - name: policy
-              image: "oven/bun:1.4.5-alpine"
+              image: "oven/bun:1.5.0-alpine"
               imagePullPolicy: IfNotPresent
               command: ["bun", "/scripts/arr-size-policy.ts"]
               env:

@@ -30,7 +30,7 @@ global:
   # import sweeps it hands to the sonarr-config/radarr-config charts.
   images:
     curl: "8.24.0"
-    bun: "1.4.5-alpine"
+    bun: "1.5.0-alpine"
     bunGlibc: "1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643"
     ffmpeg: "9.0-cli-ls84@sha256:a7182d4fe498feea393622b43513cfaecb3fd073dcd3c7f38e9d74a10a4e8702"
     mkvtoolnix: "v26.12.1@sha256:57529d5a3e66d9bfad73351fe36c68e949de2066ee9d40dd1d9f08e46ea484a4"
@@ -367,7 +367,7 @@ sonarr:
     pullPolicy: IfNotPresent
   bunMuslImage:
     repository: oven/bun
-    tag: "1.4.5-alpine"
+    tag: "1.5.0-alpine"
     pullPolicy: IfNotPresent
   mkvtoolnixImage:
     repository: jlesage/mkvtoolnix
@@ -594,7 +594,7 @@ radarr:
     pullPolicy: IfNotPresent
   bunMuslImage:
     repository: oven/bun
-    tag: "1.4.5-alpine"
+    tag: "1.5.0-alpine"
     pullPolicy: IfNotPresent
   mkvtoolnixImage:
     repository: jlesage/mkvtoolnix
@@ -903,7 +903,7 @@ nzbget:
     pullPolicy: IfNotPresent
   bunMuslImage:
     repository: oven/bun
-    tag: "1.4.5-alpine"
+    tag: "1.5.0-alpine"
     pullPolicy: IfNotPresent
   mkvtoolnixImage:
     repository: jlesage/mkvtoolnix
@@ -1440,7 +1440,7 @@ paperclip:
     # is the paperclip-exporter item (docs/runbooks/paperclip-agents.md).
     exporter:
       enabled: true
-      image: "oven/bun:1.4.5-alpine"
+      image: "oven/bun:1.5.0-alpine"
 
   # PostSync smoke hook (charts/applications/templates/_smoke.tpl): the
   # operator's health path on the Instance Service (port 3100).
@@ -1837,7 +1837,7 @@ bazarr:
       pullPolicy: IfNotPresent
     bunMuslImage:
       repository: oven/bun
-      tag: "1.4.5-alpine"
+      tag: "1.5.0-alpine"
       pullPolicy: IfNotPresent
     mkvtoolnixImage:
       repository: jlesage/mkvtoolnix
