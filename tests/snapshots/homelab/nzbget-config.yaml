@@ -3464,7 +3464,7 @@ spec:
                       app.kubernetes.io/name: nzbget
           containers:
             - name: janitor
-              image: "oven/bun:1.4.5-alpine"
+              image: "oven/bun:1.5.0-alpine"
               imagePullPolicy: IfNotPresent
               command: ["bun", "/scripts/nzbget-janitor.ts"]
               env:

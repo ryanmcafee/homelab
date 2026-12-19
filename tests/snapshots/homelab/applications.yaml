@@ -1519,7 +1519,7 @@ spec:
           sonarrApiKeySecret: "sonarr-api-key"
           radarrApiKeySecret: "radarr-api-key"
           image:
-            tag: "1.4.5-alpine"
+            tag: "1.5.0-alpine"
   destination:
     server: https://kubernetes.default.svc
     namespace: media
@@ -1560,7 +1560,7 @@ spec:
         bunMuslImage:
           pullPolicy: IfNotPresent
           repository: oven/bun
-          tag: 1.4.5-alpine
+          tag: 1.5.0-alpine
         ffmpegImage:
           pullPolicy: IfNotPresent
           repository: linuxserver/ffmpeg
@@ -2624,7 +2624,7 @@ spec:
             runAsUser: 568
             runAsGroup: 100
           image:
-            tag: "1.4.5-alpine"
+            tag: "1.5.0-alpine"
   destination:
     server: https://kubernetes.default.svc
     namespace: media
@@ -2822,7 +2822,7 @@ spec:
         bunMuslImage:
           pullPolicy: IfNotPresent
           repository: oven/bun
-          tag: 1.4.5-alpine
+          tag: 1.5.0-alpine
         mkvtoolnixImage:
           pullPolicy: IfNotPresent
           repository: jlesage/mkvtoolnix
@@ -3257,7 +3257,7 @@ spec:
           name: Admin
         agentPolicy:
           enabled: true
-          image: oven/bun:1.4.5-alpine
+          image: oven/bun:1.5.0-alpine
           maxConcurrentRuns: 1
         backup:
           appNative:
@@ -3270,7 +3270,7 @@ spec:
           image: ghcr.io/cloudnative-pg/postgresql:18.6
         exporter:
           enabled: true
-          image: oven/bun:1.4.5-alpine
+          image: oven/bun:1.5.0-alpine
         image:
           repository: ghcr.io/paperclipai/paperclip
           tag: 2026.1214.0
@@ -3722,7 +3722,7 @@ spec:
             runAsUser: 568
             runAsGroup: 100
           image:
-            tag: "1.4.5-alpine"
+            tag: "1.5.0-alpine"
         # The media-normalize backfill mounts the same library as Radarr, so API and Plex paths match.
         mediaNormalize:
           image:
@@ -3730,7 +3730,7 @@ spec:
           bunImage:
             tag: "1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643"
           bunMuslImage:
-            tag: "1.4.5-alpine"
+            tag: "1.5.0-alpine"
           mkvtoolnixImage:
             tag: "v26.12.1@sha256:57529d5a3e66d9bfad73351fe36c68e949de2066ee9d40dd1d9f08e46ea484a4"
           library:
@@ -3937,7 +3937,7 @@ spec:
         bunMuslImage:
           pullPolicy: IfNotPresent
           repository: oven/bun
-          tag: 1.4.5-alpine
+          tag: 1.5.0-alpine
         mkvtoolnixImage:
           pullPolicy: IfNotPresent
           repository: jlesage/mkvtoolnix
@@ -4127,7 +4127,7 @@ spec:
             runAsUser: 568
             runAsGroup: 100
           image:
-            tag: "1.4.5-alpine"
+            tag: "1.5.0-alpine"
         # The media-normalize backfill mounts the same library as Sonarr, so API and Plex paths match.
         mediaNormalize:
           image:
@@ -4135,7 +4135,7 @@ spec:
           bunImage:
             tag: "1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643"
           bunMuslImage:
-            tag: "1.4.5-alpine"
+            tag: "1.5.0-alpine"
           mkvtoolnixImage:
             tag: "v26.12.1@sha256:57529d5a3e66d9bfad73351fe36c68e949de2066ee9d40dd1d9f08e46ea484a4"
           library:
@@ -4342,7 +4342,7 @@ spec:
         bunMuslImage:
           pullPolicy: IfNotPresent
           repository: oven/bun
-          tag: 1.4.5-alpine
+          tag: 1.5.0-alpine
         mkvtoolnixImage:
           pullPolicy: IfNotPresent
           repository: jlesage/mkvtoolnix

@@ -297,7 +297,7 @@ images:
   openclaw: "2026.12.15"
   # Runtime of the paperclip agent health exporter (charts/paperclip files/paperclip-exporter.ts).
   # renovate: datasource=docker depName=oven/bun
-  bun: "1.4.5-alpine"
+  bun: "1.5.0-alpine"
   # Glibc Bun copied next to ffmpeg for media-normalize.ts (images.bun is musl and cannot run there).
   # renovate: datasource=docker depName=oven/bun
   bun-glibc: "1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643"
