@@ -3220,7 +3220,7 @@ spec:
             fsGroup: 101
           containers:
             - name: clickhouse
-              image: clickhouse/clickhouse-server:26.11.25.11
+              image: clickhouse/clickhouse-server:26.12.2.9
               resources:
                 limits:
                   cpu: "1"
