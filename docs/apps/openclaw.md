@@ -37,6 +37,29 @@ pointing at `openclaw-gateway`; metrics and a ServiceMonitor on. The smoke Job c
 `http://openclaw.openclaw.svc.cluster.local:18789/healthz`, which is unauthenticated — the Control
 UI itself needs the gateway token.
 
+### Version hold
+
+`images.openclaw` is held at **2026.9.6**, and `.github/renovate.json5` caps
+`ghcr.io/openclaw/openclaw` at `<2026.12.7`. From 2026.12.7 the gateway refuses to start when its
+state, cache or tmp directory is writable by group or others without the sticky bit; the container
+log reads `No safe directory is available ... is writable by group or others and has no sticky bit`
+and the pod crash-loops, so the PostSync `smoke-openclaw` Job fails (`KubeJobFailed`) and the
+wave-13 health gate holds the parent `applications` sync. The cause is the operator's
+`fsGroup: 1000` on the StatefulSet: the kubelet makes the iSCSI volume and its directories
+group-writable with setgid. 2026.9.6 starts on the same volume, and no 2026.12.x release ever
+started in production, so the state on the PVC was last written by 2026.9.6.
+
+To lift the hold:
+
+1. Add `spec.security.podSecurityContext` to `charts/openclaw/templates/instance.yaml` from new
+   chart values (`runAsUser`/`runAsGroup` 1000, `fsGroupChangePolicy: OnRootMismatch`, and an
+   `fsGroup` choice that keeps the state directories out of group-write).
+2. Prove it on Kind with a 2026.12.7+ tag: `task localdev:up && task verify:text LEVEL=2`, with
+   `argocd/openclaw` Healthy and `e2e/openclaw` passing.
+3. The existing production volume is already group-writable: the maintainer repairs it once
+   (`chmod go-w` on the state, cache and tmp directories) before the bump rolls out.
+4. Remove the Renovate rule and this section, and let Renovate bump the pin.
+
 ### CRD size
 
 The `OpenClawInstance` CRD renders to **639,539 bytes (~625 KiB)**, far past the 256 KiB cap on

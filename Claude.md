@@ -293,8 +293,11 @@ images:
   paperclip: "2026.1214.0"
   # OpenClaw agent image (charts/openclaw). The CRD rejects an Instance without a tag
   # or digest, and the registry publishes release tags without the leading "v".
+  # Held at 2026.9.6: from 2026.12.7 the gateway refuses group-writable state directories, and
+  # the operator's fsGroup volume fails that check (crash loop). Renovate caps it below 2026.12.7;
+  # how to lift the hold: docs/apps/openclaw.md "Version hold".
   # renovate: datasource=docker depName=ghcr.io/openclaw/openclaw
-  openclaw: "2026.12.16"
+  openclaw: "2026.9.6"
   # Runtime of the paperclip agent health exporter (charts/paperclip files/paperclip-exporter.ts).
   # renovate: datasource=docker depName=oven/bun
   bun: "1.5.0-alpine"
