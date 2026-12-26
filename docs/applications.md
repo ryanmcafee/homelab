@@ -114,7 +114,7 @@ from the same chart (`namespaces.yaml`, `oci-repositories.yaml`).
 <!-- docs-check:begin applications-table -->
 | Application | Source | Version | Route | chainsaw e2e | Smoke Job |
 | --- | --- | --- | --- | --- | --- |
-| `bazarr` | `bazarr` | 24.1.0 | envoy-internal: bazarr | bazarr | smoke-bazarr |
+| `bazarr` | `bazarr` | 24.11.2 | envoy-internal: bazarr | bazarr | smoke-bazarr |
 | `bazarr-config` | `charts/bazarr-config` | git | — | — | — |
 | `duckdns` | `charts/duckdns` | git | — | — | — |
 | `duckdns-dependencies` | `charts/duckdns-dependencies` | git | — | — | — |
