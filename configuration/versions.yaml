@@ -187,9 +187,9 @@ tools:
   # reason in tests/gitops/version-drift.yaml `pins:` or level 0 `versions/pins` fails
   # (docs/runbooks/talos-upgrade.md).
   # renovate: datasource=github-releases depName=siderolabs/talos
-  talos: "v1.14.7"
+  talos: "v1.15.0"
   # renovate: datasource=github-releases depName=kubernetes/kubernetes
-  kubernetes: "v1.37.4"
+  kubernetes: "v1.38.0"
   # renovate: datasource=github-releases depName=hashicorp/terraform
   terraform: "1.17.3"
   # renovate: datasource=github-releases depName=helm/helm
