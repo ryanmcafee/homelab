@@ -160,7 +160,7 @@ jobs:
       # reproduce CI here.
       - name: Install go, helm, bun, kubeconform, conftest, pluto, task, yamllint from mise.toml
         if: steps.guard.outputs.run == 'true'
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
         with:
           install_args: python pipx go helm bun kubeconform conftest pluto task pipx:yamllint
 
